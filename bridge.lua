@@ -553,7 +553,14 @@ tspawn(function()
       fails = 0
     else
       fails = fails + 1
-      if code == 401 then setStatus("token rejected, rerun bridge", RED) break end
+      if code == 401 then
+        -- the token was rejected (expired or revoked): keep trying, re-reading the token file, so a new
+        -- token written there is picked up without a rejoin
+        setStatus("token rejected - waiting for a new one in " .. TOKEN_FILE, RED)
+        twait(60)
+        local okR, saved = pcall(function() return readfile(TOKEN_FILE) end)
+        if okR and type(saved) == "string" and #saved > 20 then TOKEN = saved:gsub("%s", "") end
+      end
       if fails >= 3 then setStatus("GitHub unreachable (" .. tostring(code) .. "), retrying", RED) end
       twait(math.min(30, fails * 2))
     end

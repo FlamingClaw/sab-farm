@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 37 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 38 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1028,8 +1028,15 @@ end
 T.MAINSTOCK = G.SAB_TEAM_MAINSTOCK or { Unicorn = 15, Parrot = 10 }
 T.MAINALL = G.SAB_TEAM_MAINALL or { StarWhale = true }
 T.ALT_PET_FREE = 5 -- (room each alt keeps for its own adopting / copies)
+-- (the user, Nov 29 12:29: "keep whatever I have on main as is, but any new one should go to an alt" -
+-- the Exotic Huges the main had then stay; only ones made after go out. getgenv().SAB_TEAM_MAINKEEP.)
+T.MAINKEEP = G.SAB_TEAM_MAINKEEP or { Eagle = 17, Elephant = 26, Goldfish = 20, Snail = 25, Triceratops = 22 }
 local function mainGoal()
   local g = parseGoal(goalText())
+  for n, c in pairs(T.MAINKEEP) do
+    g[n] = g[n] or { [""] = 0, Big = 0, Huge = 0 }
+    g[n].Huge = math.max(g[n].Huge or 0, tonumber(c) or 0)
+  end
   for n, c in pairs(T.MAINSTOCK) do
     g[n] = g[n] or { [""] = 0, Big = 0, Huge = 0 }
     g[n].Huge = math.max(g[n].Huge or 0, tonumber(c) or 0)

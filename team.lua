@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 42 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 43 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -156,6 +156,8 @@ local function writeMe()
     "free=" .. freeStations(), "stations=" .. tostring(LP:GetAttribute("WaxStations") or 0),
     -- (v42) this account's stack: best butters in it and waxing, against its capacity ("" = not read yet)
     "fill=" .. tostring(T.fill and T.fill.at > -1e9 and T.fill.best or ""), "fcap=" .. tostring(T.fill and T.fill.cap or 150),
+    -- (v43) a rank 20 claim waits for empty hands: no butter is queued into them meanwhile
+    "claimwait=" .. tostring(T.lim ~= nil and T.lim.waitAt ~= nil and os.clock() - T.lim.waitAt < 90),
     "holding=" .. tostring(LP:GetAttribute("SquishyEquipped") or ""),
     "seated=" .. tostring(seated()), "open=" .. tostring(P.open or 0),
     "rank=" .. tostring(P.rank or ""), "points=" .. tostring(P.points or ""),
@@ -670,6 +672,12 @@ local function pickAlt(k)
     if isTop(k) or k == nil then
       -- (best only: only an alt still short of them - one full of them would only farm glazes)
       local a = most(function(s) return (s.free or 0) > 0 and (not T.bestOnly or needsBest(s)) end)
+      -- (v43) every alt short of them busy: one with empty hands holds it for its next free station
+      -- (a Bakery wax is 7.5 h on 24 stations: one frees every ~19 min), so none waits for a butter;
+      -- only when they all hold one does the main glaze-farm with the rest
+      if not a and T.bestOnly and isTop(k) then
+        a = most(function(s) return needsBest(s) and tostring(s.claimwait) ~= "true" end)
+      end
       if a or isTop(k) then return a end
     end
     if k then
@@ -773,10 +781,11 @@ end
 -- still needs them and has a free station (the user's order), else - no alt short of them - to the main
 -- when it has a free station (its glaze farm). With nobody to take it, it is not bought: it waits on
 -- the pad (CHURN's buy is held off; the rolls wait on it as on any ticked butter).
+-- (v43, the user Nov 29: "when all alts are busy then main glaze-farms in the meantime" - an alt
+-- short of them (a free station first, else empty hands to hold it), else the main with a free station)
 local function bestTaker()
   local a = pickAlt(BEST)
   if a then return a end
-  if T.altsNeedBest() then return nil end
   for _, s in ipairs(T.peers()) do
     if s.fresh and s.player and s.role == "main" and (s.holding == nil or s.holding == "") and (s.free or 0) > 0
       and tostring(s.trading) ~= "true" and os.clock() >= (T.feed.wait[s.name] or 0) then return s end
@@ -903,9 +912,8 @@ local function mainTick()
   -- its Auto Roll stops on Sushi only while some alt has a free station for one, on another butter
   -- only while an alt takes it now (or misses it in its index, or still buys upgrades and sells it)
   local sushiRoom = T.feed.on and pickAlt((T.bestOnly and BEST) or "sushi") ~= nil
-  -- (v42, the user Nov 29: the alts get their stacks full of the best first, then the main farms glazes;
-  -- an alt still short of them with every station busy: the main waits for one of its stations)
-  local altsNeed = T.bestOnly and T.feed.on and T.altsNeedBest()
+  -- (v42/v43, the user Nov 29: the alts short of the best get it first - only those, never a full one;
+  -- while every one of them is busy the main glaze-farms with it in the meantime)
   fillWatch(held)
   -- every alt station busy: the main waxes its Sushis itself (the user, Nov 26) - its stack is full
   -- of Sushi, so each finish is a glaze ticket (a glazed one replaces a plain one; the old one goes to
@@ -920,7 +928,7 @@ local function mainTick()
     -- after that only while no alt has a station for it; plus whatever this account misses in its
     -- index (CHURN's AUTO INDEX keeps it: waxed once)
     local W = {}
-    if BEST and (mainFirst or not (sushiRoom or altsNeed)) then W[BEST] = true end
+    if BEST and (mainFirst or not sushiRoom) then W[BEST] = true end
     for k in pairs(SAB.IX and SAB.IX.need or {}) do if ALL[k] then W[k] = true end end
     C.WaxOk = W
     -- its own index too (every row is +1% income): one of each waxed once, only while a station is free
@@ -968,13 +976,10 @@ local function mainTick()
     -- a Sushi is never sold: no alt has room, so it is waxed here, or (every station of the main busy
     -- too) it waits in hand for the next free one
     T.feed.heldSince = T.feed.heldSince or os.clock()
-    if altsNeed and not mainFirst then
-      T.mode = ("holding the %s for an alt still short of them (their stations are busy, %d s)"):format(tostring(held), math.floor(os.clock() - T.feed.heldSince))
-      if not (Cn.inClan and (Cn.left.pull or 0) > 0) then return end
-    elseif myFree > 0 then
+    if myFree > 0 then
       if C.Campfire then C.Campfire = false end
       if seated() then standUp() end
-      T.mode = T.bestOnly and ("waxing a " .. tostring(held) .. " here (no alt needs it)") or "waxing a Sushi here (every alt station is busy)"
+      T.mode = T.bestOnly and ("waxing a " .. tostring(held) .. " here (no alt short of them has a free station)") or "waxing a Sushi here (every alt station is busy)"
       return
     else
       T.mode = ("holding a %s for the next free station (%d s)"):format(tostring(held), math.floor(os.clock() - T.feed.heldSince))
@@ -1909,7 +1914,8 @@ function T.claimPecan(r)
   else
     for _, s in ipairs(T.peers()) do if s.fresh and isLimited(s.holding) then why = s.name .. " is bringing one already" end end
   end
-  if why then T.lim.msg = "rank 20 waits: " .. why return end
+  if why then T.lim.msg = "rank 20 waits: " .. why T.lim.waitAt = os.clock() return end
+  T.lim.waitAt = nil
   local SAB = G.SAB
   SAB.S.running = false
   local t0 = os.clock()

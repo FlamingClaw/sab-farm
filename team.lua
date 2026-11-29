@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 36 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 37 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1020,6 +1020,23 @@ local function parseGoal(txt)
   for n, r, b, h in tostring(txt or ""):gmatch("([%w_]+):(%d+)/(%d+)/(%d+)") do g[n] = { [""] = tonumber(r), Big = tonumber(b), Huge = tonumber(h) } end
   return g
 end
+-- THE MAIN'S PET STORAGE (the user, Nov 29): 15 Huge Unicorns and 10 Huge Rainbow Parrots (Parrot), the
+-- rest Huge Star Whales (every one the team gets, any size, comes to the main and stays there). The
+-- Exotic Huges the main makes go to FlamedYou2 until its storage is full, then the other alts; the main
+-- keeps them only when every alt is full (and those its own best teams wear).
+-- getgenv().SAB_TEAM_MAINSTOCK / SAB_TEAM_MAINALL override these.
+T.MAINSTOCK = G.SAB_TEAM_MAINSTOCK or { Unicorn = 15, Parrot = 10 }
+T.MAINALL = G.SAB_TEAM_MAINALL or { StarWhale = true }
+T.ALT_PET_FREE = 5 -- (room each alt keeps for its own adopting / copies)
+local function mainGoal()
+  local g = parseGoal(goalText())
+  for n, c in pairs(T.MAINSTOCK) do
+    g[n] = g[n] or { [""] = 0, Big = 0, Huge = 0 }
+    g[n].Huge = math.max(g[n].Huge or 0, tonumber(c) or 0)
+  end
+  return g
+end
+T.mainGoal = mainGoal
 local VW = { [""] = 1, Big = 3, Huge = 9 }
 local function petScore()
   local d = petD()
@@ -1158,7 +1175,7 @@ local function accounts()
   local S0 = SABx()
   local out = {}
   local d = petD()
-  if d then out[#out + 1] = { name = T.me, role = T.role, d = d, goal = parseGoal(goalText()), slots = S0.FU.slots(), score = petScore() } end
+  if d then out[#out + 1] = { name = T.me, role = T.role, d = d, goal = T.role == "main" and mainGoal() or parseGoal(goalText()), slots = S0.FU.slots(), score = petScore() } end
   for _, s in ipairs(T.peers()) do
     if s.fresh and s.player then
       local dd = decodePets(s.player)
@@ -1222,7 +1239,10 @@ local function econCompute()
       if high or needU > have then e.wanted[n] = true end
       local res = 0
       for _, x in ipairs(pool) do
-        if high then moveTo(x.a, x.id) -- Exotic / Cosmic: to the main (fused on, the Huge stock)
+        if high then
+          -- Exotic / Cosmic copies and Bigs: to the main (it fuses them on); an Exotic Huge stays on the
+          -- alt it is on (the main hands them out); a Star Whale of any size goes to the main (it keeps them)
+          if x.v ~= "Huge" or T.MAINALL[n] then moveTo(x.a, x.id) end
         elseif res < needU then res = res + x.u e.reserved = e.reserved + 1 moveTo(x.a, x.id)
         else surplus[x.id] = { a = x.a, name = n, v = x.v } end
       end
@@ -1340,7 +1360,7 @@ local function mainFuse()
   local inv = inventory(d)
   local needR, needB = FU.needFor(""), FU.needFor("Big")
   local owed = owedRead()
-  local myGoal = parseGoal(goalText())
+  local myGoal = mainGoal()
   local function fuse(ids, name, v, nv, why)
     TM.editing, TM.editingSince = true, os.clock()
     local r = PX.call("fuse", { ids = ids })
@@ -1389,7 +1409,7 @@ T.mainFuse = mainFuse
 -- the trade with one alt. It gives what the main's list says should come to the main (material for
 -- the plans, spare Exotic / Cosmic, pets that better another account's teams); it gets the Huges and
 -- Bigs its plan lacks, and spare pets that better its teams.
-local function planTrade(s, mainInv, owed, designated)
+local function planTrade(s, mainInv, owed, designated, mainFull)
   local d = decodePets(s.player)
   if not d then return nil end
   local e = T.econ
@@ -1397,7 +1417,7 @@ local function planTrade(s, mainInv, owed, designated)
   local owned = {}
   for _, p in ipairs(d.pets or {}) do owned[tostring(p.id)] = true end
   local give, get, gave = {}, {}, {}
-  for _, id in ipairs(e and e.move[s.name] or {}) do
+  for _, id in ipairs((not mainFull) and e and e.move[s.name] or {}) do
     if #give < 6 and owned[id] and not keep[id] and not gave[id] then give[#give + 1] = id gave[id] = true end
   end
   for _, x in ipairs(designated) do if #get < 6 then get[#get + 1] = x.id end end
@@ -1426,10 +1446,10 @@ local function designate(mainInv, owed)
     return false
   end
   for id, to in pairs(e.useful) do hand(id, to) end
-  local myGoal = parseGoal(goalText())
+  local myGoal = mainGoal()
   for name, sh in pairs(e.short) do
     local en = mainInv[name]
-    if en then
+    if en and not T.MAINALL[name] then -- (a Star Whale stays on the main)
       local g = myGoal[name] or ZERO
       local hGiven = 0
       local hNeed = 0
@@ -1455,6 +1475,26 @@ local function designate(mainInv, owed)
             while free[k] and taken[free[k]] do k = k + 1 end
             if free[k] and hand(free[k], x.who, name, v) then k = k + 1 if v == "Huge" then hGiven = hGiven + 1 end end
           end
+        end
+      end
+    end
+  end
+  -- the main's spare Exotic Huges (the user, Nov 29): FlamedYou2 first until its storage is full, then the
+  -- other alts; never a Star Whale (MAINALL) or what its stock / own plan / own best teams keep
+  local order = {}
+  for who in pairs(room) do order[#order + 1] = who end
+  table.sort(order, function(a, b) if prio(a) ~= prio(b) then return prio(a) < prio(b) end return a < b end)
+  local names = {}
+  for name in pairs(mainInv) do if isHigh(name) and not T.MAINALL[name] then names[#names + 1] = name end end
+  table.sort(names)
+  for _, name in ipairs(names) do
+    local en = mainInv[name]
+    local g = myGoal[name] or ZERO
+    local keepMore = math.max(0, (g.Huge or 0) - (en.all.Huge - #en.spare.Huge))
+    for i, id in ipairs(en.spare.Huge) do
+      if i > keepMore and not e.mainBest[id] and not taken[id] then
+        for _, who in ipairs(order) do
+          if (room[who] or 0) > T.ALT_PET_FREE and hand(id, who, name, "Huge") then break end
         end
       end
     end
@@ -1608,7 +1648,9 @@ local function petTick()
   T.pet.nextAt = os.clock() + 12
   if mainFuse() then T.pet.nextAt = os.clock() + 6 return end
   local d = petD()
-  if not d or #(d.pets or {}) >= (d.maxOwned or 210) - 6 then T.pet.msg = "the main's pets are full" return end
+  if not d then return end
+  -- (full: it still hands pets out - the Exotic Huges to the alts - but takes none in)
+  local mainFull = #(d.pets or {}) >= (d.maxOwned or 210) - 6
   local mainInv = inventory(d)
   local owed = owedRead()
   local des = designate(mainInv, owed)
@@ -1619,7 +1661,7 @@ local function petTick()
     if s.role == "alt" and s.fresh and s.player and tostring(s.trading) ~= "true" then
       local dmap = {}
       for i, x in ipairs(byAlt[s.name] or {}) do dmap[i] = { alt = s.name, id = x.id } end
-      local pl = planTrade(s, mainInv, owed, dmap)
+      local pl = planTrade(s, mainInv, owed, dmap, mainFull)
       -- an alt at its pet limit first (it cannot adopt until some go), then the biggest trade, then
       -- the alt with the most pets
       if pl and pl.size > 0 then
@@ -1629,7 +1671,7 @@ local function petTick()
       end
     end
   end
-  if not best then T.pet.msg = "nothing to trade" return end
+  if not best then T.pet.msg = mainFull and "the main's pets are full (nothing to hand out)" or "nothing to trade" return end
   T.pet.msg = ("trading with %s (gets %d, gives %d)"):format(best.alt.name, #best.get, #best.give)
   task.spawn(runTrade, best)
 end

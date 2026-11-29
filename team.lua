@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 39 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 40 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1027,6 +1027,10 @@ end
 -- getgenv().SAB_TEAM_MAINSTOCK / SAB_TEAM_MAINALL override these.
 T.MAINSTOCK = G.SAB_TEAM_MAINSTOCK or { Unicorn = 15, Parrot = 10 }
 T.MAINALL = G.SAB_TEAM_MAINALL or { StarWhale = true }
+-- (the user, Nov 29 14:55: "flip it" - every Exotic and Star Whale comes to the main, any size, is fused on
+-- to Huge there and stays; only once the main is full do they stay on the alts. "alts" = the 12:13 rule:
+-- the main's Exotic Huges past MAINKEEP go out to FlamedYou2 first. getgenv().SAB_TEAM_EXOTIC_FLOW.)
+T.EXOTIC_FLOW = G.SAB_TEAM_EXOTIC_FLOW or "main"
 T.ALT_PET_FREE = 5 -- (room each alt keeps for its own adopting / copies)
 -- (the user, Nov 29 12:29: "keep whatever I have on main as is, but any new one should go to an alt" -
 -- the Exotic Huges the main had then stay; only ones made after go out. getgenv().SAB_TEAM_MAINKEEP.)
@@ -1249,7 +1253,7 @@ local function econCompute()
         if high then
           -- Exotic / Cosmic copies and Bigs: to the main (it fuses them on); an Exotic Huge stays on the
           -- alt it is on (the main hands them out); a Star Whale of any size goes to the main (it keeps them)
-          if x.v ~= "Huge" or T.MAINALL[n] then moveTo(x.a, x.id) end
+          if x.v ~= "Huge" or T.MAINALL[n] or T.EXOTIC_FLOW == "main" then moveTo(x.a, x.id) end
         elseif res < needU then res = res + x.u e.reserved = e.reserved + 1 moveTo(x.a, x.id)
         else surplus[x.id] = { a = x.a, name = n, v = x.v } end
       end
@@ -1488,6 +1492,7 @@ local function designate(mainInv, owed)
   end
   -- the main's spare Exotic Huges (the user, Nov 29): FlamedYou2 first until its storage is full, then the
   -- other alts; never a Star Whale (MAINALL) or what its stock / own plan / own best teams keep
+  if T.EXOTIC_FLOW == "main" then return out end -- (they stay on the main: the user's flip, Nov 29 14:55)
   local order = {}
   for who in pairs(room) do order[#order + 1] = who end
   table.sort(order, function(a, b) if prio(a) ~= prio(b) then return prio(a) < prio(b) end return a < b end)

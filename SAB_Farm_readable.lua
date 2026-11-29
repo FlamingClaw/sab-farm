@@ -1,9 +1,9 @@
--- CHURN v32 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
+-- CHURN v33 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
 -- It buys ONLY the butters ticked in the BUTTERS tab (or what Auto Index / Best butter want), and it
 -- checks what is actually in your hands before waxing anything, so a butter someone gifts you is never
 -- placed. It never spends Robux: every Robux prompt is dropped while it runs. Limited butters are waxed
 -- only on CFG.MainAccount. With team.lua (loaded by altboot.lua) several accounts work as one team.
-local VERSION = "v32"
+local VERSION = "v33"
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local function toast(msg)
@@ -44,6 +44,7 @@ local CFG = {
     Teams = false,                 -- TEAMS tab: switch saved pet teams by itself
     TeamNormal = "", TeamFull = "", TeamGlaze = "", TeamWax = "", GlazeLead = 45,
     DreamAllHuge = true, -- the plan: every team of Huges (the user, Nov 29: with six accounts the copies a Big saves do not matter)
+    HugeFirst = true,    -- real teams: of two pets that score the same (a capped boost) the bigger one goes in, and a team is rebuilt for it
     Lite = false, HideHud = false, NoRender = false, FpsCap = 0, -- SETUP tab: smoother running
     RenderBlack = true,            -- STOP 3D shows black instead of Roblox's white
     Calm = false,                  -- NO ANIMATIONS: switch off the game's own per-frame eye candy (stack squish, glaze rainbow...)
@@ -2510,13 +2511,19 @@ function FU.kinds(pets) -- your pets as kinds (name + size) with how many of eac
     end
     return list
 end
+FU.SIZE = { [""] = 0, Big = 1, Huge = 2 }
+function FU.sizeSum(list) local n = 0 for _, p in ipairs(list) do n = n + (FU.SIZE[p.variant or ""] or 0) end return n end
 function FU.bestKinds(role, kinds, slots, keepN, thrifty) -- greedy fill, then swaps until nothing improves (counts respected)
     local chosen, used = {}, {}
+    local huge = not thrifty and CFG.HugeFirst ~= false
     local function sc(idx)
         local l, c = {}, {}
         for i, k in ipairs(idx) do l[i] = kinds[k] c[k] = (c[k] or 0) + 1 end
         local v = FU.score(role, l)
         if keepN then for k, n in pairs(c) do v = v + 1e-7 * math.min(n, keepN[k] or 0) end end -- ties: stay as you are
+        -- ...but a Huge before a Big before a regular first (the user, Nov 29: a capped boost made a Huge
+        -- score no better than the Big already worn, so the Big stayed)
+        if huge then for k, n in pairs(c) do v = v + 3e-7 * n * (FU.SIZE[kinds[k].variant] or 0) end end
         if thrifty then for k, n in pairs(c) do v = v - 1e-8 * n * thrifty[kinds[k].variant] end end -- ties: fewer copies to find
         return v
     end
@@ -2746,7 +2753,10 @@ function FU.plan() -- which of your role teams would change, and to what
             local now0 = FU.score(r[2], curList)
             local same = #ids == #curList
             for _, id in ipairs(ids) do if not cur[id] then same = false end end
-            if not same and (broken or #curList < math.min(slots, #pets) or best > now0 + 1e-4) then
+            local newList = {}
+            for _, id in ipairs(ids) do newList[#newList + 1] = byId[tostring(id)] end
+            local bigger = CFG.HugeFirst ~= false and FU.sizeSum(newList) > FU.sizeSum(curList) and best >= now0 - 1e-6
+            if not same and (broken or #curList < math.min(slots, #pets) or best > now0 + 1e-4 or bigger) then
                 out[#out + 1] = { team = name, role = r[2], ids = ids, gain = best - now0 }
             end
         end

@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 30 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 31 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -31,7 +31,8 @@ T.note = note
 
 local SI = require(RS.Modules.SquishyInfo)
 local function key(n) return (tostring(n):lower():gsub("butter$", "")) end
-local GOOD_RAR = { Dotonbori = true, Picnic = true }
+-- (the Nov 28 update renamed Dotonbori to Night Market - Sushi, Ramen, ... - and added Bakery above it)
+local GOOD_RAR = { Bakery = true, ["Night Market"] = true, Dotonbori = true, Picnic = true }
 local ALL, GOOD = {}, {}
 for n, v in pairs(SI) do
   if type(v) == "table" and v.rarity ~= "Limited" then
@@ -54,10 +55,19 @@ for n, v in pairs(SI) do
     TOPINC = math.max(TOPINC, tonumber(v.income))
   end
 end
+-- the top butters: a Sushi and every butter earning at least as much (the Bakery ones, Nov 28 update:
+-- a Strawberry Croissant 3x a Sushi up to a Blueberry Pie 50x) - kept, never sold, always waxed;
+-- the rest is weighed against a Sushi as before
+local SUSHIINC = INC.sushi or TOPINC
+local TOP = { sushi = true }
+for k, v in pairs(INC) do if SUSHIINC > 0 and v >= SUSHIINC then TOP[k] = true end end
+T.TOP = TOP
+local function isTop(k) return k ~= nil and TOP[key(k)] == true end
+T.isTop = isTop
 T.RES_HI, T.RES_LO = 3, 8
 local function altTakes(k, free)
-  if k == "sushi" then return true end
-  local r = TOPINC > 0 and (INC[k] or 0) / TOPINC or 0
+  if isTop(k) then return true end
+  local r = SUSHIINC > 0 and (INC[k] or 0) / SUSHIINC or 0
   return (r >= 0.25 and free > T.RES_HI) or (r >= 1 / 16 and free > T.RES_LO)
 end
 T.altTakes = altTakes
@@ -323,7 +333,7 @@ function T.saveGiven()
   pcall(writefile, GIVEN, table.concat(t, "\n"))
 end
 -- rarities from weakest up (the game's order; Dotonbori is the newest and best)
-local RANKS = { "Common", "Rare", "Epic", "Legendary", "Mythic", "Celestial", "Divine", "Dream", "Sugar Rush", "Picnic", "Dotonbori" }
+local RANKS = { "Common", "Rare", "Epic", "Legendary", "Mythic", "Celestial", "Divine", "Dream", "Sugar Rush", "Picnic", "Dotonbori", "Night Market", "Bakery" }
 local RANK = {} for i, r in ipairs(RANKS) do RANK[r] = i end
 T.RANK = RANK
 local function clanState()
@@ -424,7 +434,7 @@ local function altTick()
   -- holding something with no station free (a gift to wax, an index butter): after 60 s it is sold
   -- rather than blocking everything else (never a Sushi or a Limited - those wait for a station)
   local hk = held and held ~= "" and key(held) or nil
-  if hk and free == 0 and hk ~= "sushi" and not isLimited(held) then
+  if hk and free == 0 and not isTop(hk) and not isLimited(held) then
     T.stuckSince = T.stuckSince or os.clock()
     if os.clock() - T.stuckSince > 60 then
       Tg[hk] = nil
@@ -488,9 +498,9 @@ local function pickAlt(k)
   local function choose(ready)
     local function most(f) local b for _, s in ipairs(ready) do if f(s) and (not b or (s.free or 0) > (b.free or 0)) then b = s end end return b end
     local function poorest(f) local b for _, s in ipairs(ready) do if f(s) and (not b or (tonumber(s.cash) or 0) < (tonumber(b.cash) or 0)) then b = s end end return b end
-    if k == "sushi" or k == nil then
+    if isTop(k) or k == nil then
       local a = most(function(s) return (s.free or 0) > 0 end)
-      if a or k == "sushi" then return a end
+      if a or isTop(k) then return a end
     end
     if k then
       -- one missing it in its index first, then one that takes it now (by what it earns: see altTakes)
@@ -610,7 +620,7 @@ local function mainTick()
   -- every alt station busy: the main waxes its Sushis itself (the user, Nov 26) - its stack is full
   -- of Sushi, so each finish is a glaze ticket (a glazed one replaces a plain one; the old one goes to
   -- storage), with CHURN's own team switching (wax team to place, glaze team before a finish)
-  C.WaxOk = (not sushiRoom) and { sushi = true } or nil
+  C.WaxOk = (not sushiRoom) and TOP or nil
   local myFree = freeStations()
   local changed = false
   local takers, poor = {}, false
@@ -624,7 +634,7 @@ local function mainTick()
   end
   for k in pairs(GOOD) do
     -- (a Sushi is always kept: rolled away it is gone, held it waits a few minutes for a station)
-    local want = (k == "sushi" or takers[k] or poor) and not (T.feed.soldNote and held and key(held) == k)
+    local want = (isTop(k) or takers[k] or poor) and not (T.feed.soldNote and held and key(held) == k)
     if (C.Targets[k] == true) ~= want then C.Targets[k] = want or nil changed = true end
   end
   -- index butters an alt misses (not the good ones): kept and brought too
@@ -640,7 +650,7 @@ local function mainTick()
     local to = T.feed.on and pickAlt(held) or nil
     if to then give(to) T.feed.heldSince = nil return end
   end
-  if T.isFeed(held) and key(held) == "sushi" then
+  if T.isFeed(held) and isTop(held) then
     -- a Sushi is never sold: no alt has room, so it is waxed here, or (every station of the main busy
     -- too) it waits in hand for the next free one
     T.feed.heldSince = T.feed.heldSince or os.clock()
@@ -721,7 +731,7 @@ local function mainTick()
       return
     end
     if not C.Campfire then C.Campfire = true SAB.CF.nextAt = 0 end
-    T.mode = (held and key(held) == "sushi") and T.mode or (T.isFeed(held) and ("holding " .. tostring(held) .. ", no alt has room") or "campfire")
+    T.mode = (held and isTop(held)) and T.mode or (T.isFeed(held) and ("holding " .. tostring(held) .. ", no alt has room") or "campfire")
   end
 end
 
@@ -1629,7 +1639,7 @@ function T.paint()
     U.put(T.ui.guild, "guild: not in one (joining is picked up by itself)")
   end
   if T.ui.feedB then
-    U.put(T.ui.feedB, T.feed.on and "SUSHI FEEDER: ON (gives Dotonbori/Picnic butters to alts with room)" or "SUSHI FEEDER: OFF")
+    U.put(T.ui.feedB, T.feed.on and "SUSHI FEEDER: ON (gives Bakery / Night Market butters to alts with room)" or "SUSHI FEEDER: OFF")
     T.ui.feedB.BackgroundColor3 = T.feed.on and C.good or C.panel2
     T.ui.feedB.TextColor3 = T.feed.on and C.ink or C.dim
   end

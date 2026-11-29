@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 38 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 39 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -2146,32 +2146,74 @@ function T.guildPass(held)
 end
 -- points: shop items cost guild points only. An alt (never the main: its points are the user's) buys
 -- Speedy Wax while 3+ of its waxes run, and Guild XP with what is over 300 points.
-local SHOP_ORDER = { "d_wax15", "wax10", "d_xp600", "xp300", "xp1000" }
+-- GUILD SHOP: what each account spends its guild points on, chosen per account (the user, Nov 29: the
+-- alts only on guild XP - every kind of it (+300, +600, +1000, whatever comes); the main is the user's to
+-- spend by hand, so nothing for it unless set).
+-- A choice is a list of words matched against a shop item's id, kind or perk: "xp" (every Guild XP Gift),
+-- "wax" / "luck" / "glaze" (those perks), "income", "potion", "finish", "party" (party perks), or an exact
+-- item id ("xp1000"). Set it with getgenv().SAB_TEAM_SHOP = { o_oFlame3 = {...}, alt = {...}, Name = {...} }
+-- before team.lua, or a file SAB/team/shop_<Name>.txt with the words comma-separated ("none" = nothing).
+T.SHOP_DEFAULT = { alt = { "xp" }, main = {} }
+local function shopChoice()
+  local ok, body = pcall(readfile, DIR .. "/shop_" .. T.me .. ".txt")
+  if ok and type(body) == "string" and body:match("%S") then
+    local l = {}
+    for w in body:lower():gmatch("[%w_]+") do if w ~= "none" then l[#l + 1] = w end end
+    return l, "file"
+  end
+  local o = G.SAB_TEAM_SHOP
+  if type(o) == "table" then
+    local l = o[T.me] or o[T.role]
+    if type(l) == "table" then return l, "getgenv" end
+  end
+  return T.SHOP_DEFAULT[T.role] or {}, "default"
+end
+T.shopChoice = shopChoice
+local function shopWants(it, choice)
+  for _, w in ipairs(choice) do
+    w = tostring(w):lower()
+    if w == tostring(it.id):lower() or w == tostring(it.kind):lower() or (it.perk and w == tostring(it.perk):lower())
+      or (w == "party" and it.party) then
+      -- (a party perk only when asked for by "party" or its id: "luck" alone means the plain Lucky Pulls)
+      if not it.party or w == "party" or w == tostring(it.id):lower() then return true end
+    end
+  end
+  return false
+end
+T.shopWants = shopWants
 local function guildShop()
   local Cn = T.clan
-  if T.role ~= "alt" or not Cn.inClan or T.shopOff or os.clock() < T.g.shopAt then return end
+  if not Cn.inClan or T.shopOff or os.clock() < T.g.shopAt then return end
   T.g.shopAt = os.clock() + 90
+  local choice = shopChoice()
+  if #choice == 0 then return end
   local shop = Cn.shop
   if type(shop) ~= "table" then return end
   local items = {}
-  for _, it in ipairs(type(shop.daily) == "table" and shop.daily or {}) do if type(it) == "table" and it.id then items[it.id] = it end end
-  for _, it in ipairs(type(shop.list) == "table" and shop.list or {}) do if type(it) == "table" and it.id then items[it.id] = it end end
+  for _, it in ipairs(type(shop.daily) == "table" and shop.daily or {}) do if type(it) == "table" and it.id then items[#items + 1] = it end end
+  for _, it in ipairs(type(shop.list) == "table" and shop.list or {}) do if type(it) == "table" and it.id then items[#items + 1] = it end end
+  -- guild XP first by XP per point (Big Guild XP Gift 1000/600 beats 300/200), then the rest cheapest first
+  local function val(it) return it.kind == "xp" and (tonumber(it.amount) or 0) / math.max(1, tonumber(it.price) or 1) or -1 end
+  table.sort(items, function(a, b)
+    if val(a) ~= val(b) then return val(a) > val(b) end
+    return (tonumber(a.price) or 0) < (tonumber(b.price) or 0)
+  end)
   local waxing = tonumber(LP:GetAttribute("WaxingCount")) or 0
-  for _, id in ipairs(SHOP_ORDER) do
-    local it = items[id]
-    local price = it and tonumber(it.price)
-    if it and price and not it.bought and not it.locked and not it.party and not it.exclusive and price <= Cn.points then
-      local useful
-      if it.kind == "perk" and it.perk == "wax" then useful = waxing >= 3 and os.time() >= (T.g.waxUntil or 0)
-      elseif it.kind == "xp" then useful = Cn.points - price >= 300 end
+  for _, it in ipairs(items) do
+    local price = tonumber(it.price)
+    if price and not it.bought and not it.locked and price <= (tonumber(Cn.points) or 0) and shopWants(it, choice) then
+      -- a timed perk only when it does something (a wax perk with 3+ waxes running, not on top of one)
+      local useful = true
+      if it.kind == "perk" and it.perk == "wax" then useful = waxing >= 3 and os.time() >= (T.g.waxUntil or 0) end
       if useful then
-        local ok, v = pcall(function() return RS.Remotes.ClanRequest:InvokeServer("buy", id) end)
+        local ok, v = pcall(function() return RS.Remotes.ClanRequest:InvokeServer("buy", it.id) end)
         if ok and type(v) == "table" and v.ok then
           T.g.bought = T.g.bought + 1
-          if it.kind == "perk" then T.g.waxUntil = os.time() + (tonumber(it.minutes) or 10) * 60 end
-          note(("TEAM GUILD: bought %s for %d points"):format(tostring(it.text or id), price))
+          if it.kind == "perk" and it.perk == "wax" then T.g.waxUntil = os.time() + (tonumber(it.minutes) or 10) * 60 end
+          note(("TEAM GUILD: bought %s (%s) for %d points"):format(tostring(it.text or it.id), tostring(it.id), price))
+          T.g.shopAt = os.clock() + 5 -- (the next one soon: the points may cover more)
         else
-          note(("TEAM GUILD: shop said no to %s: %s"):format(tostring(it.text or id), tostring(type(v) == "table" and (v.reason or v.text) or v)))
+          note(("TEAM GUILD: shop said no to %s: %s"):format(tostring(it.text or it.id), tostring(type(v) == "table" and (v.reason or v.text) or v)))
           T.g.shopAt = os.clock() + 600
         end
         T.refreshClan()

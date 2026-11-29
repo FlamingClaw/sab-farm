@@ -1,9 +1,9 @@
--- CHURN v31 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
+-- CHURN v32 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
 -- It buys ONLY the butters ticked in the BUTTERS tab (or what Auto Index / Best butter want), and it
 -- checks what is actually in your hands before waxing anything, so a butter someone gifts you is never
 -- placed. It never spends Robux: every Robux prompt is dropped while it runs. Limited butters are waxed
 -- only on CFG.MainAccount. With team.lua (loaded by altboot.lua) several accounts work as one team.
-local VERSION = "v31"
+local VERSION = "v32"
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local function toast(msg)
@@ -3297,15 +3297,16 @@ function PF.bases(on)
     end
 end
 -- STOP 3D: the game draws no 3D at all (the big saving). Roblox leaves that view white; a plain black
--- panel under CHURN's own window (the user, Nov 29) costs nothing that counts and is easier on six
--- windows. CFG.RenderBlack = false: the white view as before.
+-- panel (the user, Nov 29) costs nothing that counts and is easier on six windows. It sits under
+-- everything: the game's own UI (its lowest is -1) and CHURN's window draw over it.
+-- CFG.RenderBlack = false: the white view as before.
 function PF.blackOn(on)
     local pgui = plr:FindFirstChildOfClass("PlayerGui")
     local g = pgui and pgui:FindFirstChild("SABBlack")
     if not on then if g then g:Destroy() end return end
     if g then return end
     g = Instance.new("ScreenGui")
-    g.Name, g.ResetOnSpawn, g.IgnoreGuiInset, g.DisplayOrder = "SABBlack", false, true, 998
+    g.Name, g.ResetOnSpawn, g.IgnoreGuiInset, g.DisplayOrder = "SABBlack", false, true, -1000
     local f = Instance.new("Frame")
     f.Name, f.Size, f.BorderSizePixel = "Black", UDim2.fromScale(1, 1), 0
     f.BackgroundColor3, f.BackgroundTransparency = Color3.new(0, 0, 0), 0

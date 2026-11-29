@@ -1,4 +1,4 @@
-local ce="v31"local pn=game:GetService("Players")local K=pn.LocalPlayer or pn.PlayerAdded:Wait()local function jB(yV)
+local ce="v32"local pn=game:GetService("Players")local K=pn.LocalPlayer or pn.PlayerAdded:Wait()local function jB(yV)
 pcall(function()game:GetService("StarterGui"):SetCore("SendNotification",{Title="CHURN "..ce,Text=yV,Duration=6})
 end)end jB("script started")local function yW()local ag=game:GetService("ReplicatedStorage")local ak=game:GetService("Workspace")
 local po=game:GetService("UserInputService")local c3=(type(getgenv)=="function"and getgenv())or _G if type(c3 .SAB_KILL)=="function"then pcall(c3 .SAB_KILL)end
@@ -730,7 +730,7 @@ pcall(d.hideOne,dx)d.hideQ[#d.hideQ+1]=dx if dx.Parent and dx.Parent.Name=="Squi
 end end))end else for mN,vb in pairs(d.unseen)do pcall(function()if not mN.Parent then return end if type(vb)=="number"then mN.Transparency=vb else mN.Enabled=true end
 end)end d.unseen=setmetatable({},{__mode="k"})end end function d.blackOn(E2)local mO=K:FindFirstChildOfClass("PlayerGui")
 local bc=mO and mO:FindFirstChild("SABBlack")if not E2 then if bc then bc:Destroy()end return end if bc then return end
-bc=Instance.new("ScreenGui")bc.Name,bc.ResetOnSpawn,bc.IgnoreGuiInset,bc.DisplayOrder="SABBlack",false,true,998
+bc=Instance.new("ScreenGui")bc.Name,bc.ResetOnSpawn,bc.IgnoreGuiInset,bc.DisplayOrder="SABBlack",false,true,-1000
 local dy=Instance.new("Frame")dy.Name,dy.Size,dy.BorderSizePixel="Black",UDim2 .fromScale(1,1),0 dy.BackgroundColor3,dy.BackgroundTransparency=Color3 .new(0,0,0),0
 dy.Parent=bc bc.Parent=mO end function d.render(mP)e.NoRender=mP pcall(function()game:GetService("RunService"):Set3dRenderingEnabled(not mP)end)
 pcall(d.blackOn,mP and e.RenderBlack~=false)end d.CALM={"LocalScript.SquishyHandler","LocalScript.GlazeHandler","LocalScript.ConveyorHandler","LocalScript.DeckHandler",

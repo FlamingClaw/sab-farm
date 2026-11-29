@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 33 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 34 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -25,7 +25,10 @@ local function note(s)
   T.log[#T.log + 1] = line
   if #T.log > 80 then table.remove(T.log, 1) end
   local SAB = G.SAB
-  if SAB and type(SAB.logAll) == "table" then SAB.logAll[#SAB.logAll + 1] = line end
+  if SAB and type(SAB.logAll) == "table" then
+    SAB.logAll[#SAB.logAll + 1] = line
+    while #SAB.logAll > 150 do table.remove(SAB.logAll, 1) end -- (CHURN trims only on its own lines)
+  end
 end
 T.note = note
 
@@ -736,9 +739,11 @@ local function mainTick()
   -- every alt station busy: the main waxes its Sushis itself (the user, Nov 26) - its stack is full
   -- of Sushi, so each finish is a glaze ticket (a glazed one replaces a plain one; the old one goes to
   -- storage), with CHURN's own team switching (wax team to place, glaze team before a finish)
-  C.WaxOk = (not sushiRoom) and TOP or nil
-  local myFree = freeStations()
+  -- (the stack count may wait on the server: worked out before WaxOk is touched, so CHURN never sees
+  -- it empty in between)
   local mainFirst = T.bestOnly and T.mainWantsBest()
+  if not T.bestOnly then C.WaxOk = (not sushiRoom) and TOP or nil end
+  local myFree = freeStations()
   if T.bestOnly then
     -- the best butter: waxed here while the stack still has room for more of them (the main first),
     -- after that only while no alt has a station for it; plus whatever this account misses in its

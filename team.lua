@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 34 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 35 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -514,6 +514,43 @@ do -- a reload puts the game's own CR.wanted back first (the new module wraps it
     local CR = G.SAB and G.SAB.CR
     if CR and CR._teamOrig then CR.wanted, CR._teamOrig = CR._teamOrig, nil end
   end
+end
+-- LITE draws every stack plain (CHURN freezes the game's topping culler), yet on FlamedYou2 (Nov 29)
+-- every one of its 150 stack butters carried its Toppings model again: 40,500 parts, memory at the
+-- cap. The game rebuilds a removed one at once, so its LocalToppingsHandler listeners on this
+-- account's own stack go quiet first (kept in CHURN's PF.quiet: put back on KILL), then the toppings go.
+T.tops = { at = 0, stripped = 0 }
+function T.topsGuard()
+  local SAB = G.SAB
+  if not (SAB and SAB.CFG and SAB.CFG.Lite and SAB.PF and type(getconnections) == "function") then return end
+  if os.clock() - T.tops.at < 120 then return end
+  T.tops.at = os.clock()
+  local ss = myPlot() and myPlot():FindFirstChild("SquishyStack")
+  if not ss then return end
+  local any = false
+  for _, e in ipairs(ss:GetChildren()) do if e:FindFirstChild("Toppings") then any = true break end end
+  if not any then return end
+  SAB.PF.quiet = SAB.PF.quiet or {}
+  local function quiet(sig)
+    local ok, list = pcall(getconnections, sig)
+    for _, c in ipairs(ok and list or {}) do
+      local src = ""
+      pcall(function() src = debug.info(c.Function, "s") end)
+      local fn = c.Function
+      if fn and type(src) == "string" and src:find("LocalToppingsHandler", 1, true) and not SAB.PF.quiet[fn] then
+        if pcall(function() c:Disable() end) then SAB.PF.quiet[fn] = c end
+      end
+    end
+  end
+  quiet(ss.ChildAdded)
+  local n = 0
+  for _, e in ipairs(ss:GetChildren()) do
+    quiet(e.ChildRemoved) quiet(e.ChildAdded)
+    local t = e:FindFirstChild("Toppings")
+    if t then pcall(function() t:Destroy() end) n = n + 1 end
+  end
+  T.tops.stripped = T.tops.stripped + n
+  if n > 0 then note(("TEAM LITE: %d stack toppings taken off (the game had drawn them again)"):format(n)) end
 end
 function T.crateGate()
   local SAB = G.SAB
@@ -2187,6 +2224,7 @@ task.spawn(function()
       local okP, errP = pcall(T.petTick)
       if not okP then note("TEAM PETS error: " .. tostring(errP)) end
       pcall(T.crateGate)
+      pcall(T.topsGuard)
       local ok, err = pcall(T.role == "main" and mainTick or altTick)
       pcall(guildShop)
       pcall(guildJoin)

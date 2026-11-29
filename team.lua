@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 35 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 36 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -520,37 +520,51 @@ end
 -- cap. The game rebuilds a removed one at once, so its LocalToppingsHandler listeners on this
 -- account's own stack go quiet first (kept in CHURN's PF.quiet: put back on KILL), then the toppings go.
 T.tops = { at = 0, stripped = 0 }
+-- (v36: not only the stack - every butter in the world, stations and other bases too, had its full
+-- Toppings while on the other accounts the game shows a small Proxy. A removed one came back within
+-- seconds until the Topping handlers' listeners on that butter and its holder were quiet.)
+local function fullTops()
+  local list = {}
+  local plots = workspace:FindFirstChild("Plots")
+  for _, d in ipairs(plots and plots:GetDescendants() or {}) do
+    if d.Name == "Toppings" and d:IsA("Model") and d.Parent and d.Parent.Name ~= "Proxy" and #d:GetDescendants() > 60 then list[#list + 1] = d end
+  end
+  return list
+end
+T.fullTops = fullTops
 function T.topsGuard()
   local SAB = G.SAB
   if not (SAB and SAB.CFG and SAB.CFG.Lite and SAB.PF and type(getconnections) == "function") then return end
   if os.clock() - T.tops.at < 120 then return end
   T.tops.at = os.clock()
-  local ss = myPlot() and myPlot():FindFirstChild("SquishyStack")
-  if not ss then return end
-  local any = false
-  for _, e in ipairs(ss:GetChildren()) do if e:FindFirstChild("Toppings") then any = true break end end
-  if not any then return end
+  local list = fullTops()
+  if #list < 10 then return end -- (a few while one is being built are normal)
   SAB.PF.quiet = SAB.PF.quiet or {}
   local function quiet(sig)
-    local ok, list = pcall(getconnections, sig)
-    for _, c in ipairs(ok and list or {}) do
+    if not sig then return end
+    local ok, cs = pcall(getconnections, sig)
+    for _, c in ipairs(ok and cs or {}) do
       local src = ""
       pcall(function() src = debug.info(c.Function, "s") end)
       local fn = c.Function
-      if fn and type(src) == "string" and src:find("LocalToppingsHandler", 1, true) and not SAB.PF.quiet[fn] then
+      if fn and type(src) == "string" and src:find("Topping", 1, true) and not SAB.PF.quiet[fn] then
         if pcall(function() c:Disable() end) then SAB.PF.quiet[fn] = c end
       end
     end
   end
-  quiet(ss.ChildAdded)
-  local n = 0
-  for _, e in ipairs(ss:GetChildren()) do
-    quiet(e.ChildRemoved) quiet(e.ChildAdded)
-    local t = e:FindFirstChild("Toppings")
-    if t then pcall(function() t:Destroy() end) n = n + 1 end
+  local ss = myPlot() and myPlot():FindFirstChild("SquishyStack")
+  if ss then quiet(ss.ChildAdded) end
+  for _, d in ipairs(list) do
+    local b = d.Parent
+    pcall(function()
+      quiet(b.ChildRemoved) quiet(b.ChildAdded) quiet(b.DescendantRemoving) quiet(b.AncestryChanged) quiet(d.AncestryChanged)
+      if b.Parent then quiet(b.Parent.ChildAdded) quiet(b.Parent.ChildRemoved) end
+    end)
   end
+  local n = 0
+  for _, d in ipairs(list) do if pcall(function() d:Destroy() end) then n = n + 1 end end
   T.tops.stripped = T.tops.stripped + n
-  if n > 0 then note(("TEAM LITE: %d stack toppings taken off (the game had drawn them again)"):format(n)) end
+  note(("TEAM LITE: %d full toppings taken off (the game had drawn them again)"):format(n))
 end
 function T.crateGate()
   local SAB = G.SAB

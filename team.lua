@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 40 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 41 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1031,13 +1031,28 @@ T.MAINALL = G.SAB_TEAM_MAINALL or { StarWhale = true }
 -- to Huge there and stays; only once the main is full do they stay on the alts. "alts" = the 12:13 rule:
 -- the main's Exotic Huges past MAINKEEP go out to FlamedYou2 first. getgenv().SAB_TEAM_EXOTIC_FLOW.)
 T.EXOTIC_FLOW = G.SAB_TEAM_EXOTIC_FLOW or "main"
+-- (the user, Nov 29 15:06: once the main holds 200 of its 240, only Huge Star Whales stay on it - they may
+-- go past 200 - and the Exotic Huges past that go to the alts, FlamedYou2 first. So the main's room for
+-- everything else is 200 minus its whales; Exotic copies / Bigs still come to it to be fused on, the
+-- Huges they make go out. getgenv().SAB_TEAM_MAIN_CAP.)
+T.MAIN_CAP = tonumber(G.SAB_TEAM_MAIN_CAP) or 200
+local function mainRoomOf(d)
+  local total, whales = 0, 0
+  for _, p in ipairs(d and d.pets or {}) do
+    total = total + 1
+    if T.MAINALL[p.name] then whales = whales + 1 end
+  end
+  local cap = math.max(0, T.MAIN_CAP - whales)
+  return cap - (total - whales), total, whales -- (room left for non-whales: below 0 = that many too many)
+end
+T.mainRoomOf = mainRoomOf
 T.ALT_PET_FREE = 5 -- (room each alt keeps for its own adopting / copies)
 -- (the user, Nov 29 12:29: "keep whatever I have on main as is, but any new one should go to an alt" -
 -- the Exotic Huges the main had then stay; only ones made after go out. getgenv().SAB_TEAM_MAINKEEP.)
 T.MAINKEEP = G.SAB_TEAM_MAINKEEP or { Eagle = 17, Elephant = 26, Goldfish = 20, Snail = 25, Triceratops = 22 }
 local function mainGoal()
   local g = parseGoal(goalText())
-  for n, c in pairs(T.MAINKEEP) do
+  for n, c in pairs(T.EXOTIC_FLOW == "alts" and T.MAINKEEP or {}) do
     g[n] = g[n] or { [""] = 0, Big = 0, Huge = 0 }
     g[n].Huge = math.max(g[n].Huge or 0, tonumber(c) or 0)
   end
@@ -1215,6 +1230,9 @@ local function econCompute()
   for _, a in ipairs(acc) do for n in pairs(a.inv) do names[n] = true end for n in pairs(a.goal) do names[n] = true end end
   local surplus = {}
   local function moveTo(a, id) if a.role == "alt" then e.move[a.name] = e.move[a.name] or {} table.insert(e.move[a.name], id) end end
+  local exoRoom = math.huge
+  for _, a in ipairs(acc) do if a.role == "main" then exoRoom = mainRoomOf(a.d) end end
+  e.exoRoom = exoRoom
   for n in pairs(names) do
     if I and I.Pets and I.Pets[n] then
       local high = isHigh(n)
@@ -1253,7 +1271,8 @@ local function econCompute()
         if high then
           -- Exotic / Cosmic copies and Bigs: to the main (it fuses them on); an Exotic Huge stays on the
           -- alt it is on (the main hands them out); a Star Whale of any size goes to the main (it keeps them)
-          if x.v ~= "Huge" or T.MAINALL[n] or T.EXOTIC_FLOW == "main" then moveTo(x.a, x.id) end
+          if x.v ~= "Huge" or T.MAINALL[n] then moveTo(x.a, x.id)
+          elseif T.EXOTIC_FLOW == "main" and x.a.role == "alt" and exoRoom > 0 then exoRoom = exoRoom - 1 moveTo(x.a, x.id) end
         elseif res < needU then res = res + x.u e.reserved = e.reserved + 1 moveTo(x.a, x.id)
         else surplus[x.id] = { a = x.a, name = n, v = x.v } end
       end
@@ -1492,7 +1511,13 @@ local function designate(mainInv, owed)
   end
   -- the main's spare Exotic Huges (the user, Nov 29): FlamedYou2 first until its storage is full, then the
   -- other alts; never a Star Whale (MAINALL) or what its stock / own plan / own best teams keep
-  if T.EXOTIC_FLOW == "main" then return out end -- (they stay on the main: the user's flip, Nov 29 14:55)
+  -- the main flow: Exotic Huges leave the main only past its cap (200 minus its whales, the user 15:06)
+  local overflow = math.huge
+  if T.EXOTIC_FLOW == "main" then
+    local room = mainRoomOf(petD())
+    overflow = -room
+    if overflow <= 0 then return out end
+  end
   local order = {}
   for who in pairs(room) do order[#order + 1] = who end
   table.sort(order, function(a, b) if prio(a) ~= prio(b) then return prio(a) < prio(b) end return a < b end)
@@ -1504,9 +1529,9 @@ local function designate(mainInv, owed)
     local g = myGoal[name] or ZERO
     local keepMore = math.max(0, (g.Huge or 0) - (en.all.Huge - #en.spare.Huge))
     for i, id in ipairs(en.spare.Huge) do
-      if i > keepMore and not e.mainBest[id] and not taken[id] then
+      if overflow > 0 and i > keepMore and not e.mainBest[id] and not taken[id] then
         for _, who in ipairs(order) do
-          if (room[who] or 0) > T.ALT_PET_FREE and hand(id, who, name, "Huge") then break end
+          if (room[who] or 0) > T.ALT_PET_FREE and hand(id, who, name, "Huge") then overflow = overflow - 1 break end
         end
       end
     end

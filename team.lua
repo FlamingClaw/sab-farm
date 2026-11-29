@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 32 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 33 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -63,11 +63,11 @@ local SUSHIINC = INC.sushi or TOPINC
 -- for, kept, waxed and given, on every account and for every quest - the index aside (each butter
 -- waxed once) and the Limiteds (to the main). getgenv().SAB_TEAM_BESTONLY = false: the old rules.
 T.bestOnly = G.SAB_TEAM_BESTONLY ~= false
-local BEST, BESTINC = nil, 0
+local BEST, BESTINC, BESTNAME = nil, 0, nil
 for n, v in pairs(SI) do
-  if type(v) == "table" and v.rarity ~= "Limited" and tonumber(v.income) and tonumber(v.income) > BESTINC then BEST, BESTINC = key(n), tonumber(v.income) end
+  if type(v) == "table" and v.rarity ~= "Limited" and tonumber(v.income) and tonumber(v.income) > BESTINC then BEST, BESTINC, BESTNAME = key(n), tonumber(v.income), n end
 end
-T.BEST = BEST
+T.BEST, T.BESTNAME = BEST, BESTNAME
 if T.bestOnly and BEST then for k in pairs(GOOD) do GOOD[k] = nil end GOOD[BEST] = true end
 local TOP = {}
 if T.bestOnly and BEST then TOP[BEST] = true else
@@ -481,6 +481,53 @@ local function altTick()
 end
 
 T.altTick = altTick
+
+-- crates cost cash to open (a Bake Shop Crate $2.4e20, one every 2 min) and the best butter one rolls
+-- costs its own price ($7.8e21) on the pad: an account that spends its cash opening crates cannot buy
+-- the Blueberry Pie when it comes (seen Nov 28: "cash short" on three alts). Best only: a crate is
+-- opened only with the cash for the crate AND the best butter.
+local CRATES = {}
+pcall(function()
+  local ci = require(RS.Modules.CrateInfo)
+  for k, c in pairs(ci.crates or {}) do
+    local e = { price = tonumber(c.price) or 0 }
+    CRATES[(tostring(k):lower():gsub("[^%w]", ""))] = e
+    if c.title then CRATES[(tostring(c.title):lower():gsub("[^%w]", ""))] = e end
+  end
+end)
+function T.cratePrice(n)
+  local e = n and CRATES[(tostring(n):lower():gsub("[^%w]", ""))]
+  return e and e.price or 0
+end
+function T.crateOk(n)
+  if not (T.bestOnly and BESTNAME) then return true end
+  local bp = SI[BESTNAME] and tonumber(SI[BESTNAME].price) or 0
+  return money() >= T.cratePrice(n) + bp
+end
+do -- a reload puts the game's own CR.wanted back first (the new module wraps it again)
+  local stopG = T.stop
+  function T.stop()
+    stopG()
+    local CR = G.SAB and G.SAB.CR
+    if CR and CR._teamOrig then CR.wanted, CR._teamOrig = CR._teamOrig, nil end
+  end
+end
+function T.crateGate()
+  local SAB = G.SAB
+  local CR = SAB and SAB.CR
+  if not (CR and type(CR.wanted) == "function") or CR._teamOrig then return end
+  local orig = CR.wanted
+  CR._teamOrig = orig
+  CR.wanted = function(n)
+    if not orig(n) then return false end
+    if T.alive and not T.crateOk(n) then
+      if not T.crateNoted then T.crateNoted = true note("TEAM: crates wait until the cash covers the crate and a " .. tostring(BESTNAME)) end
+      return false
+    end
+    T.crateNoted = nil
+    return true
+  end
+end
 
 ---------------------------------------------------------------- main: the Sushi feeder
 T.feed = { on = true, target = nil, since = 0, standing = false, wait = {} }
@@ -2134,6 +2181,7 @@ task.spawn(function()
       pcall(popupTick)
       local okP, errP = pcall(T.petTick)
       if not okP then note("TEAM PETS error: " .. tostring(errP)) end
+      pcall(T.crateGate)
       local ok, err = pcall(T.role == "main" and mainTick or altTick)
       pcall(guildShop)
       pcall(guildJoin)

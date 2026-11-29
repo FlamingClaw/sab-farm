@@ -1,4 +1,4 @@
-local cd="v29"local pj=game:GetService("Players")local K=pj.LocalPlayer or pj.PlayerAdded:Wait()local function jz(yS)
+local cd="v30"local pj=game:GetService("Players")local K=pj.LocalPlayer or pj.PlayerAdded:Wait()local function jz(yS)
 pcall(function()game:GetService("StarterGui"):SetCore("SendNotification",{Title="CHURN "..cd,Text=yS,Duration=6})
 end)end jz("script started")local function yT()local ag=game:GetService("ReplicatedStorage")local ak=game:GetService("Workspace")
 local pk=game:GetService("UserInputService")local c2=(type(getgenv)=="function"and getgenv())or _G if type(c2 .SAB_KILL)=="function"then pcall(c2 .SAB_KILL)end
@@ -6,7 +6,7 @@ local z=(type(tick)=="function")and tick or os.clock local jA=(function()local y
 local e={Targets={applepie=true},Collect=true,Every=60,SellJunk=true,NoWax=false,WaxOk=nil,MainAccount="o_oFlame3",
 Crates=true,CrateTicks={picniccrate=true},Rejoin=true,AutoStart=true,AutoRoll=false,ARrules="",ARstop="",Confirm=0.35,
 BuyGap=1.2,PlaceTries=3,PadDwell=0.7,PetBuy=false,PetWish=false,Pets={},AutoFuse=false,AutoBuild=false,Teams=false,
-TeamNormal="",TeamFull="",TeamGlaze="",TeamWax="",GlazeLead=45,Lite=false,HideHud=false,NoRender=false,FpsCap=0,
+TeamNormal="",TeamFull="",TeamGlaze="",TeamWax="",GlazeLead=45,DreamAllHuge=true,Lite=false,HideHud=false,NoRender=false,FpsCap=0,
 Calm=false,HideBases=false,HideMine=false,MemLimit=1250,Help=false,HelpGuild=false,Campfire=true,Ghost=false,
 GhostHelps=false,Quests=true,AutoIndex=false,Best=0,BestCrate=false,Shower=true,SnapGlaze=true,}local c={alive=true,running=false,busy=false,busyText="",holding=false,
 bought=0,placed=0,collected=0,sold=0,rolls=0,gifts=0,placeFails=0,cashFails=0,sellFails=0,capHit=false,capMsg="",uiErrs=0,lastBuyAt=0,lastCollect=0,noCashUntil=0,
@@ -561,9 +561,9 @@ end function y.best(Dm,Dn,Do,hI)hI=hI or{}local lW=y.kinds(Dn)local lX={}for tJ,
 local Dr,Ds=y.bestKinds(Dm,lW,Do,lX)local lY,lZ={},{}for KX,Dt in ipairs(Dr)do local tK,e1=lW[Dt],nil for KY,l0 in ipairs(tK.ids)do if hI[tostring(l0)]and not lY[l0]then e1=l0 break end end
 if not e1 then for KZ,tL in ipairs(tK.ids)do if not lY[tL]then e1=tL break end end end lY[e1]=true lZ[#lZ+1]=tostring(e1)
 end return lZ,Ds end function y.dream()local tM=o.info()if not(tM and type(tM.Pets)=="table")then return nil end
-local l1=y.slots()local tN=y.needFor("").."|"..y.needFor("Big").."|"..l1 .."|"..e.TeamNormal..e.TeamFull..e.TeamGlaze..e.TeamWax
+local l1=y.slots()local tN=y.needFor("").."|"..y.needFor("Big").."|"..l1 .."|"..e.TeamNormal..e.TeamFull..e.TeamGlaze..e.TeamWax..tostring(e.DreamAllHuge)
 if y.dreamSig==tN and y.dreamT then return y.dreamT end if y.dreaming then return y.dreamT end y.dreaming=true
-local Dz=pcall(function()local hJ={}for K0,Du in ipairs(o.order())do for K1,Dv in ipairs({"","Big","Huge"})do hJ[#hJ+1]={name=Du,variant=Dv,n=l1,ids={}}end
+local Dz=pcall(function()local hJ={}for K0,Du in ipairs(o.order())do for K1,Dv in ipairs(e.DreamAllHuge~=false and{"Huge"}or{"","Big","Huge"})do hJ[#hJ+1]={name=Du,variant=Dv,n=l1,ids={}}end
 end local e2,l2={},{}for K2,hK in ipairs(y.ROLES)do if e[hK[1]]~=""then local Dw,Dx=y.bestKinds(hK[2],hJ,l1,nil,{[""]=1,Big=y.unit("Big"),Huge=y.unit("Huge")})
 local l3,hL={},{}for K3,tO in ipairs(Dw)do l3[tO]=(l3[tO]or 0)+1 end for Dy,l4 in pairs(l3)do local bX=hJ[Dy]
 e2[bX.name]=e2[bX.name]or{[""]=0,Big=0,Huge=0}e2[bX.name][bX.variant]=math.max(e2[bX.name][bX.variant],l4)hL[#hL+1]=(l4>1 and(l4 .."x ")or"")..o.nice(bX.name,bX.variant)

@@ -1,9 +1,9 @@
--- CHURN v29 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
+-- CHURN v30 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
 -- It buys ONLY the butters ticked in the BUTTERS tab (or what Auto Index / Best butter want), and it
 -- checks what is actually in your hands before waxing anything, so a butter someone gifts you is never
 -- placed. It never spends Robux: every Robux prompt is dropped while it runs. Limited butters are waxed
 -- only on CFG.MainAccount. With team.lua (loaded by altboot.lua) several accounts work as one team.
-local VERSION = "v29"
+local VERSION = "v30"
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local function toast(msg)
@@ -43,6 +43,7 @@ local CFG = {
     AutoBuild = false,             -- work the role teams out again from your pets after fuses / new pets
     Teams = false,                 -- TEAMS tab: switch saved pet teams by itself
     TeamNormal = "", TeamFull = "", TeamGlaze = "", TeamWax = "", GlazeLead = 45,
+    DreamAllHuge = true, -- the plan: every team of Huges (the user, Nov 29: with six accounts the copies a Big saves do not matter)
     Lite = false, HideHud = false, NoRender = false, FpsCap = 0, -- SETUP tab: smoother running
     Calm = false,                  -- NO ANIMATIONS: switch off the game's own per-frame eye candy (stack squish, glaze rainbow...)
     HideBases = false,             -- don't draw other players' bases (they are still there: helping works)
@@ -2573,14 +2574,14 @@ function FU.dream() -- the plan: the best team for each role if you owned every 
     local I = PX.info()
     if not (I and type(I.Pets) == "table") then return nil end
     local slots = FU.slots()
-    local sig = FU.needFor("") .. "|" .. FU.needFor("Big") .. "|" .. slots .. "|" .. CFG.TeamNormal .. CFG.TeamFull .. CFG.TeamGlaze .. CFG.TeamWax
+    local sig = FU.needFor("") .. "|" .. FU.needFor("Big") .. "|" .. slots .. "|" .. CFG.TeamNormal .. CFG.TeamFull .. CFG.TeamGlaze .. CFG.TeamWax .. tostring(CFG.DreamAllHuge)
     if FU.dreamSig == sig and FU.dreamT then return FU.dreamT end
     if FU.dreaming then return FU.dreamT end
     FU.dreaming = true
     local ok = pcall(function()
         local kinds = {}
         for _, name in ipairs(PX.order()) do
-            for _, v in ipairs({ "", "Big", "Huge" }) do kinds[#kinds + 1] = { name = name, variant = v, n = slots, ids = {} } end
+            for _, v in ipairs(CFG.DreamAllHuge ~= false and { "Huge" } or { "", "Big", "Huge" }) do kinds[#kinds + 1] = { name = name, variant = v, n = slots, ids = {} } end
         end
         local want, teams = {}, {}
         for _, r in ipairs(FU.ROLES) do

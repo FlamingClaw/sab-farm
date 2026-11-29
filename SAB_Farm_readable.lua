@@ -1,9 +1,9 @@
--- CHURN v30 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
+-- CHURN v31 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
 -- It buys ONLY the butters ticked in the BUTTERS tab (or what Auto Index / Best butter want), and it
 -- checks what is actually in your hands before waxing anything, so a butter someone gifts you is never
 -- placed. It never spends Robux: every Robux prompt is dropped while it runs. Limited butters are waxed
 -- only on CFG.MainAccount. With team.lua (loaded by altboot.lua) several accounts work as one team.
-local VERSION = "v30"
+local VERSION = "v31"
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local function toast(msg)
@@ -45,6 +45,7 @@ local CFG = {
     TeamNormal = "", TeamFull = "", TeamGlaze = "", TeamWax = "", GlazeLead = 45,
     DreamAllHuge = true, -- the plan: every team of Huges (the user, Nov 29: with six accounts the copies a Big saves do not matter)
     Lite = false, HideHud = false, NoRender = false, FpsCap = 0, -- SETUP tab: smoother running
+    RenderBlack = true,            -- STOP 3D shows black instead of Roblox's white
     Calm = false,                  -- NO ANIMATIONS: switch off the game's own per-frame eye candy (stack squish, glaze rainbow...)
     HideBases = false,             -- don't draw other players' bases (they are still there: helping works)
     HideMine = false,              -- ... and your own base and stack tower too (the farm still works there)
@@ -3147,7 +3148,7 @@ function PF.extras(on)
     pcall(PF.tops, on)
     pcall(PF.lights, on)
 end
-PF.MINE = { SABFarmGui = true, SABToggle = true, SABError = true, SAB_Bridge = true }
+PF.MINE = { SABFarmGui = true, SABToggle = true, SABError = true, SAB_Bridge = true, SABBlack = true }
 function PF.hideHud(on)
     CFG.HideHud = on
     local pgui = plr:FindFirstChildOfClass("PlayerGui")
@@ -3295,9 +3296,26 @@ function PF.bases(on)
         PF.unseen = setmetatable({}, { __mode = "k" })
     end
 end
+-- STOP 3D: the game draws no 3D at all (the big saving). Roblox leaves that view white; a plain black
+-- panel under CHURN's own window (the user, Nov 29) costs nothing that counts and is easier on six
+-- windows. CFG.RenderBlack = false: the white view as before.
+function PF.blackOn(on)
+    local pgui = plr:FindFirstChildOfClass("PlayerGui")
+    local g = pgui and pgui:FindFirstChild("SABBlack")
+    if not on then if g then g:Destroy() end return end
+    if g then return end
+    g = Instance.new("ScreenGui")
+    g.Name, g.ResetOnSpawn, g.IgnoreGuiInset, g.DisplayOrder = "SABBlack", false, true, 998
+    local f = Instance.new("Frame")
+    f.Name, f.Size, f.BorderSizePixel = "Black", UDim2.fromScale(1, 1), 0
+    f.BackgroundColor3, f.BackgroundTransparency = Color3.new(0, 0, 0), 0
+    f.Parent = g
+    g.Parent = pgui
+end
 function PF.render(off)
     CFG.NoRender = off
     pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(not off) end)
+    pcall(PF.blackOn, off and CFG.RenderBlack ~= false)
 end
 -- ---- NO ANIMATIONS: the game's own per-frame work that only changes what you see. Measured on your
 -- phone Nov 22 (uncapped): ~36 fps with all of it, 48-55 fps with any one of the big ones off.
@@ -3423,6 +3441,7 @@ function PF.restoreAll() -- KILL puts the game back exactly as it was
     pcall(PF.lite, false)
     pcall(PF.hideHud, false)
     pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(true) end)
+    pcall(PF.blackOn, false)
     if (CFG.FpsCap or 0) ~= 0 then pcall(PF.cap, 0) end
 end
 function PF.rejoinSame(why) -- back into this same server, so its wishes and helpers stay

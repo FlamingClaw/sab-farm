@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 31 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 32 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -59,14 +59,33 @@ end
 -- a Strawberry Croissant 3x a Sushi up to a Blueberry Pie 50x) - kept, never sold, always waxed;
 -- the rest is weighed against a Sushi as before
 local SUSHIINC = INC.sushi or TOPINC
-local TOP = { sushi = true }
-for k, v in pairs(INC) do if SUSHIINC > 0 and v >= SUSHIINC then TOP[k] = true end end
+-- BEST ONLY (the user, Nov 28): only the best butter there is (Blueberry Pie, 50x a Sushi) is rolled
+-- for, kept, waxed and given, on every account and for every quest - the index aside (each butter
+-- waxed once) and the Limiteds (to the main). getgenv().SAB_TEAM_BESTONLY = false: the old rules.
+T.bestOnly = G.SAB_TEAM_BESTONLY ~= false
+local BEST, BESTINC = nil, 0
+for n, v in pairs(SI) do
+  if type(v) == "table" and v.rarity ~= "Limited" and tonumber(v.income) and tonumber(v.income) > BESTINC then BEST, BESTINC = key(n), tonumber(v.income) end
+end
+T.BEST = BEST
+if T.bestOnly and BEST then for k in pairs(GOOD) do GOOD[k] = nil end GOOD[BEST] = true end
+local TOP = {}
+if T.bestOnly and BEST then TOP[BEST] = true else
+  TOP.sushi = true
+  for k, v in pairs(INC) do if SUSHIINC > 0 and v >= SUSHIINC then TOP[k] = true end end
+end
+-- who gets the best butters first (the user): o_oFlame3 (its own stations, until its stack is full of
+-- them) > FlamedYou2 > the others
+T.PRIO = G.SAB_TEAM_PRIO or { o_oFlame3 = 0, FlamedYou2 = 1 }
+local function prio(name) return tonumber(T.PRIO[name]) or 9 end
+T.prio = prio
 T.TOP = TOP
 local function isTop(k) return k ~= nil and TOP[key(k)] == true end
 T.isTop = isTop
 T.RES_HI, T.RES_LO = 3, 8
 local function altTakes(k, free)
   if isTop(k) then return true end
+  if T.bestOnly then return false end
   local r = SUSHIINC > 0 and (INC[k] or 0) / SUSHIINC or 0
   return (r >= 0.25 and free > T.RES_HI) or (r >= 1 / 16 and free > T.RES_LO)
 end
@@ -418,7 +437,8 @@ local function altTick()
   -- an alt in a guild answers guildmates' "help my wax" calls (helps count for its quests and the guild)
   C.HelpGuild = Cn.inClan == true
   -- a pass / guild quest that needs waxing: anything, while the Sushi stations stay free
-  if (P.need or guildLate) and free > T.RES_HI then for k in pairs(ALL) do Tg[k] = true end end
+  -- (best only: no - a quest waits for the best butter like everything else)
+  if (P.need or guildLate) and free > T.RES_HI and not T.bestOnly then for k in pairs(ALL) do Tg[k] = true end end
   local takes = {}
   for k in pairs(GOOD) do
     -- Sushi always; the others by what they earn against a Sushi and how many stations are free (above);
@@ -456,7 +476,7 @@ local function altTick()
     C.Campfire = true
     SAB.CF.nextAt = 0
   end
-  T.mode = ((P.need or guildLate) and "keep+wax (quest)" or "sell (pulls go on)") .. (giftWaiting and (C.Targets[key(held)] and ", gift to wax" or ", gift to sell") or "")
+  T.mode = (T.bestOnly and ("best only: " .. tostring(BEST)) or ((P.need or guildLate) and "keep+wax (quest)" or "sell (pulls go on)")) .. (giftWaiting and (C.Targets[key(held)] and ", gift to wax" or ", gift to sell") or "")
     .. (wantUp and ", campfire waits" or ", campfire on")
 end
 
@@ -496,7 +516,14 @@ local function pickAlt(k)
     end
   end
   local function choose(ready)
-    local function most(f) local b for _, s in ipairs(ready) do if f(s) and (not b or (s.free or 0) > (b.free or 0)) then b = s end end return b end
+    -- by the user's order first (FlamedYou2 before the others), then the most free stations
+    local function most(f)
+      local b
+      for _, s in ipairs(ready) do
+        if f(s) and (not b or prio(s.name) < prio(b.name) or (prio(s.name) == prio(b.name) and (s.free or 0) > (b.free or 0))) then b = s end
+      end
+      return b
+    end
     local function poorest(f) local b for _, s in ipairs(ready) do if f(s) and (not b or (tonumber(s.cash) or 0) < (tonumber(b.cash) or 0)) then b = s end end return b end
     if isTop(k) or k == nil then
       local a = most(function(s) return (s.free or 0) > 0 end)
@@ -510,7 +537,8 @@ local function pickAlt(k)
       if a then return a end
     end
     -- else the poorest alt still buying upgrades (it sells it for the cash); nobody else (a station
-    -- waxing a weak butter for 6 h is a station without a Sushi)
+    -- waxing a weak butter for 6 h is a station without a Sushi). Best only: nobody (it is sold).
+    if T.bestOnly then return nil end
     return poorest(function(s) return tostring(s.upmax) ~= "true" end)
   end
   -- a guild quest "give butters to N different players" is open: the alts not given to since the
@@ -568,6 +596,35 @@ local function buyPrompt()
   local b = (a and a:FindFirstChild("BuyPrompt")) or (h and h:FindFirstChild("BuyPrompt", true))
   return b and b:IsA("ProximityPrompt") and b or nil
 end
+-- the main's stack: how many of its entries are the best butter (or a Limited, which earns 0.95x the
+-- best) plus the best ones waxing now, against its capacity (150). Read every 60 s.
+T.fill = { at = -1e9, best = 0, cap = 150, entries = 0 }
+local function bestFill()
+  local F = T.fill
+  if os.clock() - F.at < 60 then return F end
+  F.at = os.clock()
+  local ok, v = pcall(function() return RS.Remotes.EditStack:InvokeServer("State", nil) end)
+  local st = ok and type(v) == "table" and v.state or nil
+  if type(st) ~= "table" or type(st.entries) ~= "table" then return F end
+  local n = 0
+  for _, e in ipairs(st.entries) do if (BEST and key(e.name) == BEST) or e.limited or isLimited(e.name) then n = n + 1 end end
+  local p = myPlot()
+  local ws = p and p:FindFirstChild("WaxStations")
+  for _, w in ipairs(ws and ws:GetChildren() or {}) do
+    if w:GetAttribute("HasSquishy") then
+      for _, d in ipairs(w:GetDescendants()) do if d:IsA("Model") and SI[d.Name] then if key(d.Name) == BEST then n = n + 1 end break end end
+    end
+  end
+  F.best, F.cap, F.entries = n, tonumber(st.capacity) or F.cap, #st.entries
+  return F
+end
+T.bestFill = bestFill
+-- the main still fills its own stack with the best butter (the user's order: the main first)
+function T.mainWantsBest()
+  if not (T.bestOnly and BEST) then return false end
+  local F = bestFill()
+  return F.best < F.cap
+end
 local function mainTick()
   local SAB = G.SAB
   local C = SAB.CFG
@@ -576,6 +633,13 @@ local function mainTick()
   -- sold); Limited ones stay with the main
   for k in pairs(GOOD) do if not (T.feed.soldNote and held and key(held) == k) then C.Targets[k] = true end end
   for k in pairs(LIMITED) do C.Targets[k] = true end
+  -- best only: nothing else is kept (the old Sushi / Night Market ticks go), but what an alt misses in
+  -- its index (brought to it) and what this account misses in its own (CHURN's AUTO INDEX)
+  if T.bestOnly then
+    for k in pairs(C.Targets) do
+      if ALL[k] and not GOOD[k] and not LIMITED[k] and not (T.feed.idx and T.feed.idx[k]) then C.Targets[k] = nil end
+    end
+  end
   -- an alt is bringing a Limited (Pecan Pie): the hands are emptied and kept empty for it - a good
   -- butter goes to an alt (sold after a minute if none can take it), anything else CHURN sells; with
   -- empty hands CHURN is paused so it buys nothing before the Limited is in. Once it is, CHURN runs
@@ -590,7 +654,10 @@ local function mainTick()
         local a = os.clock() >= (T.feed.globalWait or 0) and pickAlt(held) or nil
         if a then give(a) return end
         T.feed.limHeld = T.feed.limHeld or os.clock()
-        if os.clock() - T.feed.limHeld > 60 then -- nobody takes it: CHURN sells it
+        if os.clock() - T.feed.limHeld > 60 and T.bestOnly and isTop(held) then
+          -- (the best butter is never sold: waxed here as soon as a station is free)
+          C.NoWax = false
+        elseif os.clock() - T.feed.limHeld > 60 then -- nobody takes it: CHURN sells it
           C.Targets[key(held)] = nil
           if not T.feed.soldNote then T.feed.soldNote = true note("TEAM: nobody can take " .. tostring(held) .. " and a Limited is waiting - selling it") end
         end
@@ -613,22 +680,39 @@ local function mainTick()
   local P, Cn = T.pass, clanState()
   -- (a pass quest is worth waxing for only below the pass's top rank: the main is at 20 of 20)
   local questWax = (P.live and P.need and (tonumber(P.rank) or 0) < T.PASS_TOP) or Cn.need
+  -- (best only: a quest is done with the best butter, waxed by the rule below)
+  if T.bestOnly then questWax = false end
   C.NoWax = not (isLimited(held) or questWax)
   -- its Auto Roll stops on Sushi only while some alt has a free station for one, on another butter
   -- only while an alt takes it now (or misses it in its index, or still buys upgrades and sells it)
-  local sushiRoom = T.feed.on and pickAlt("sushi") ~= nil
+  local sushiRoom = T.feed.on and pickAlt((T.bestOnly and BEST) or "sushi") ~= nil
   -- every alt station busy: the main waxes its Sushis itself (the user, Nov 26) - its stack is full
   -- of Sushi, so each finish is a glaze ticket (a glazed one replaces a plain one; the old one goes to
   -- storage), with CHURN's own team switching (wax team to place, glaze team before a finish)
   C.WaxOk = (not sushiRoom) and TOP or nil
   local myFree = freeStations()
+  local mainFirst = T.bestOnly and T.mainWantsBest()
+  if T.bestOnly then
+    -- the best butter: waxed here while the stack still has room for more of them (the main first),
+    -- after that only while no alt has a station for it; plus whatever this account misses in its
+    -- index (CHURN's AUTO INDEX keeps it: waxed once)
+    local W = {}
+    if BEST and (mainFirst or not sushiRoom) then W[BEST] = true end
+    for k in pairs(SAB.IX and SAB.IX.need or {}) do if ALL[k] then W[k] = true end end
+    C.WaxOk = W
+    -- its own index too (every row is +1% income): one of each waxed once, only while a station is free
+    -- (with none free CHURN would buy one with nowhere to put it)
+    C.AutoIndex = myFree > 0
+  end
   local changed = false
   local takers, poor = {}, false
   for _, s in ipairs(T.peers()) do
     if s.fresh and s.role == "alt" and T.feed.on then
-      if tostring(s.upmax) ~= "true" then poor = true end
+      if tostring(s.upmax) ~= "true" and not T.bestOnly then poor = true end
       if (s.free or 0) > 0 then
-        for x in (tostring(s.takes) .. "," .. tostring(s.want)):gmatch("[^,]+") do takers[x] = true end
+        -- (best only: of what it takes only the best butter counts - an older team.lua still says Sushi)
+        for x in tostring(s.takes):gmatch("[^,]+") do if not T.bestOnly or x == BEST then takers[x] = true end end
+        for x in tostring(s.want):gmatch("[^,]+") do takers[x] = true end
       end
     end
   end
@@ -646,6 +730,13 @@ local function mainTick()
     end
   end
   if changed and os.clock() - (T.feed.syncAt or 0) > 20 then T.feed.syncAt = os.clock() pcall(SAB.IX.compute) pcall(SAB.IX.sync, true) end
+  if mainFirst and held and key(held) == BEST and myFree > 0 then
+    -- the main's own stack first: CHURN places it here (WaxOk)
+    if C.Campfire then C.Campfire = false end
+    if seated() then standUp() end
+    T.mode = ("waxing the %s here (my stack: %d/%d best)"):format(tostring(held), T.fill.best, T.fill.cap)
+    return
+  end
   if T.isFeed(held) and os.clock() >= (T.feed.globalWait or 0) then
     local to = T.feed.on and pickAlt(held) or nil
     if to then give(to) T.feed.heldSince = nil return end
@@ -726,8 +817,8 @@ local function mainTick()
       -- every alt is full: the main farms for itself (rolls, buys and waxes Sushi with its teams)
       if C.Campfire then C.Campfire = false end
       if seated() then standUp() end
-      if not T.feed.selfFarm then T.feed.selfFarm = true note(("TEAM: every alt station is busy - farming Sushi here (%d station(s) free)"):format(myFree)) end
-      T.mode = ("farming here: rolling and waxing Sushi (%d of my stations free, every alt busy)"):format(myFree)
+      if not T.feed.selfFarm then T.feed.selfFarm = true note(("TEAM: farming here (%d station(s) free)"):format(myFree)) end
+      T.mode = ("farming here: rolling for %s (%d of my stations free)"):format(T.bestOnly and tostring(BEST) or "Sushi", myFree)
       return
     end
     if not C.Campfire then C.Campfire = true SAB.CF.nextAt = 0 end
@@ -1696,7 +1787,7 @@ local function selfRoll()
   -- beats the weakest butter in its stack. 6 stations stay free for the main's Sushis.
   if T.role ~= "alt" or not T.up.max or os.clock() < T.self.at then return false end
   local held = LP:GetAttribute("SquishyEquipped")
-  if (held and held ~= "") or freeStations() <= T.RES_HI then return false end
+  if (held and held ~= "") or freeStations() <= (T.bestOnly and 0 or T.RES_HI) then return false end
   local SAB = G.SAB
   -- a butter this account wants is on its pad: CHURN buys it first (another pull would roll it away)
   local pn = padName()
@@ -1718,7 +1809,8 @@ local function selfRoll()
 end
 T.selfRoll = selfRoll
 local function cascadeTick()
-  if T.role ~= "alt" or not T.up.max then return false end
+  -- (best only: no junk is handed around for cash)
+  if T.role ~= "alt" or not T.up.max or T.bestOnly then return false end
   local SAB = G.SAB
   local held = LP:GetAttribute("SquishyEquipped")
   if held and held ~= "" then
@@ -1792,7 +1884,8 @@ local function guildTo(held)
       and os.clock() >= (T.feed.wait[s.name] or 0) and T.g.given[s.name] ~= Cn.resetsAt then
       if good then
         -- an alt that waxes it
-        if s.role == "alt" and (s.free or 0) > 0 and (s.stations or 0) >= 3 and (not best or (s.free or 0) > (best.free or 0)) then best = s end
+        if s.role == "alt" and (s.free or 0) > 0 and (s.stations or 0) >= 3 and (not best or prio(s.name) < prio(best.name)
+          or (prio(s.name) == prio(best.name) and (s.free or 0) > (best.free or 0))) then best = s end
       elseif s.role == "alt" or not best then
         -- anything else: the poorest alt sells it (the main only when no alt is there)
         if not best or best.role == "main" or (tonumber(s.cash) or 0) < (tonumber(best.cash) or 0) then best = s end
@@ -1815,6 +1908,8 @@ local function guildTick(now)
   if held and held ~= "" then
     T.g.idleSince = nil
     if isLimited(held) or giveLeft <= 0 then return false end
+    -- best only: only the best butter is passed on (to the next account in the user's order)
+    if T.bestOnly and not isGood(held) then return false end
     -- a butter this account keeps for its battle pass quests (waxing) stays, unless bought for this
     if T.pass.live and T.pass.need and not isGood(held) and held ~= T.g.mine then return false end
     -- only the "give a <rarity> butter or rarer" quest left: only a butter that rare counts
@@ -1840,7 +1935,8 @@ local function guildTick(now)
   end
   T.g.at = os.clock() + 4
   local pn = padName()
-  if pn and not isLimited(pn) then
+  -- (best only: the quest's buy is the best butter too)
+  if pn and not isLimited(pn) and not (T.bestOnly and not isGood(pn)) then
     local price = SI[pn] and tonumber(SI[pn].price)
     local b = buyPrompt()
     -- never without the money (a short buy opens a Robux offer): twice the price at least
@@ -1885,6 +1981,7 @@ T.guildTick = guildTick
 function T.guildPass(held)
   local Cn = T.clan
   if T.role ~= "alt" or T.tr.active or not Cn.inClan or isLimited(held) then return false end
+  if T.bestOnly and not isGood(held) then return false end
   if T.pass.live and T.pass.need and not isGood(held) and held ~= T.g.mine then return false end
   local plain = (Cn.left.give or 0) + (Cn.left.giveTo or 0)
   if plain + (Cn.left.giveRare or 0) <= 0 then return false end

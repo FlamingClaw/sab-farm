@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 43 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 44 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -303,7 +303,10 @@ T.claimed = 0
 T.claimAltPecan = true
 T.PASS_TOP = 20 -- the pass's last rank (ThanksgivingConfig.ranks)
 pcall(function() local c = require(RS.Modules.ThanksgivingConfig) local n = 0 for _ in pairs(c.ranks or {}) do n = n + 1 end if n > 0 then T.PASS_TOP = n end end)
-local PASS_CLAIM_END = 1796112000 -- ThanksgivingConfig.claimEndsAt (Dec 1, 08:00 UTC)
+-- ThanksgivingConfig.claimEndsAt, read live (v44: the game moved it from Dec 1 to Dec 4 08:00 UTC;
+-- the old fixed date stopped the rank 20 claims on the alts)
+T.passClaimEnd = 1796371200
+pcall(function() local c = require(RS.Modules.ThanksgivingConfig) if tonumber(c.claimEndsAt) then T.passClaimEnd = tonumber(c.claimEndsAt) end end)
 local function claimRanks()
   local n = tonumber(LP:GetAttribute("ThanksgivingReady")) or 0
   if n <= 0 then return end
@@ -1901,7 +1904,7 @@ end
 T.limitedToMain = limitedToMain
 -- rank 20 (Pecan Pie) on an alt: only with the main here, its hands free and no other Limited on the way
 function T.claimPecan(r)
-  if T.role ~= "alt" or not T.claimAltPecan or os.time() >= PASS_CLAIM_END then return end
+  if T.role ~= "alt" or not T.claimAltPecan or os.time() >= T.passClaimEnd then return end
   if os.clock() < (T.lim.claimAt or 0) then return end
   T.lim.claimAt = os.clock() + 30
   local held = LP:GetAttribute("SquishyEquipped")

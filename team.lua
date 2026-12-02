@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 44 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 45 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1157,7 +1157,9 @@ end
 -- Exotic Huges the main makes go to FlamedYou2 until its storage is full, then the other alts; the main
 -- keeps them only when every alt is full (and those its own best teams wear).
 -- getgenv().SAB_TEAM_MAINSTOCK / SAB_TEAM_MAINALL override these.
-T.MAINSTOCK = G.SAB_TEAM_MAINSTOCK or { Unicorn = 15, Parrot = 10 }
+-- (v45, the user Dec 2: "make it so the account has 30 huge unicorns in total ... raising the cap to 215
+-- and filling it with only huge unicorns" - see T.MAIN_EXTRA)
+T.MAINSTOCK = G.SAB_TEAM_MAINSTOCK or { Unicorn = 30, Parrot = 10 }
 T.MAINALL = G.SAB_TEAM_MAINALL or { StarWhale = true }
 -- (the user, Nov 29 14:55: "flip it" - every Exotic and Star Whale comes to the main, any size, is fused on
 -- to Huge there and stays; only once the main is full do they stay on the alts. "alts" = the 12:13 rule:
@@ -1168,14 +1170,29 @@ T.EXOTIC_FLOW = G.SAB_TEAM_EXOTIC_FLOW or "main"
 -- everything else is 200 minus its whales; Exotic copies / Bigs still come to it to be fused on, the
 -- Huges they make go out. getgenv().SAB_TEAM_MAIN_CAP.)
 T.MAIN_CAP = tonumber(G.SAB_TEAM_MAIN_CAP) or 200
+-- (v45, the user Dec 2: the cap goes to 215 and the 15 more are for Huge Unicorns only: Unicorns past the
+-- first 15 Huge ones, up to 30, take none of the 200; nor do the Unicorn copies / Bigs on their way to
+-- being fused into those Huges. Exotics still overflow to the alts past 200, whales past it all.)
+T.MAIN_EXTRA = G.SAB_TEAM_MAIN_EXTRA or { Unicorn = 15 }
 local function mainRoomOf(d)
   local total, whales = 0, 0
+  local huge, small = {}, {}
   for _, p in ipairs(d and d.pets or {}) do
     total = total + 1
-    if T.MAINALL[p.name] then whales = whales + 1 end
+    if T.MAINALL[p.name] then whales = whales + 1
+    elseif p.variant == "Huge" then huge[p.name] = (huge[p.name] or 0) + 1
+    else small[p.name] = (small[p.name] or 0) + 1 end
+  end
+  local free = 0
+  for n, x in pairs(T.MAIN_EXTRA) do
+    x = tonumber(x) or 0
+    local base = math.max(0, (tonumber(T.MAINSTOCK[n]) or x) - x)
+    local h = huge[n] or 0
+    if h < (tonumber(T.MAINSTOCK[n]) or x) then free = free + (small[n] or 0) end
+    free = free + math.min(x, math.max(0, h - base))
   end
   local cap = math.max(0, T.MAIN_CAP - whales)
-  return cap - (total - whales), total, whales -- (room left for non-whales: below 0 = that many too many)
+  return cap - (total - whales - free), total, whales -- (room left for non-whales: below 0 = that many too many)
 end
 T.mainRoomOf = mainRoomOf
 T.ALT_PET_FREE = 5 -- (room each alt keeps for its own adopting / copies)

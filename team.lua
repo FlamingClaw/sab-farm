@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 45 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 46 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -66,9 +66,17 @@ local SUSHIINC = INC.sushi or TOPINC
 -- for, kept, waxed and given, on every account and for every quest - the index aside (each butter
 -- waxed once) and the Limiteds (to the main). getgenv().SAB_TEAM_BESTONLY = false: the old rules.
 T.bestOnly = G.SAB_TEAM_BESTONLY ~= false
+-- (v46, Dec 5: a new rarity comes with the next update - the best is worked out from the game's own
+-- tables at every load: the highest-earning butter Auto Roll can stop on, so an event / crate-only /
+-- Limited butter never becomes the target and Blueberry Pie is never rolled away for it)
+local ARR
+pcall(function() local m = require(RS.Modules.AutoRollRules) if type(m) == "table" then ARR = m end end)
+T.ARR = ARR
+local ROLLABLE = ARR and type(ARR.tierOf) == "table" and next(ARR.tierOf) ~= nil and ARR.tierOf or nil
 local BEST, BESTINC, BESTNAME = nil, 0, nil
 for n, v in pairs(SI) do
-  if type(v) == "table" and v.rarity ~= "Limited" and tonumber(v.income) and tonumber(v.income) > BESTINC then BEST, BESTINC, BESTNAME = key(n), tonumber(v.income), n end
+  if type(v) == "table" and v.rarity ~= "Limited" and not v.incomeType and not v.hiddenAfter and (not ROLLABLE or ROLLABLE[n])
+    and tonumber(v.income) and tonumber(v.income) > BESTINC then BEST, BESTINC, BESTNAME = key(n), tonumber(v.income), n end
 end
 T.BEST, T.BESTNAME = BEST, BESTNAME
 if T.bestOnly and BEST then for k in pairs(GOOD) do GOOD[k] = nil end GOOD[BEST] = true end
@@ -364,7 +372,30 @@ function T.saveGiven()
 end
 -- rarities from weakest up (the game's order; Dotonbori is the newest and best)
 local RANKS = { "Common", "Rare", "Epic", "Legendary", "Mythic", "Celestial", "Divine", "Dream", "Sugar Rush", "Picnic", "Dotonbori", "Night Market", "Bakery" }
+-- (v46) the game's own order when it has one (AutoRollRules.tiers, weakest up: a new rarity sorts
+-- itself), old names ranked as their new one; any rarity still missing goes by its best butter's income
+if ARR and type(ARR.tiers) == "table" and #ARR.tiers > 0 then
+  local r = { "Common" }
+  for _, t in ipairs(ARR.tiers) do if type(t) == "string" and t ~= "Common" then r[#r + 1] = t end end
+  if #r > 3 then RANKS = r end
+end
 local RANK = {} for i, r in ipairs(RANKS) do RANK[r] = i end
+for old, new in pairs(ARR and type(ARR.renamedTiers) == "table" and ARR.renamedTiers or {}) do
+  if RANK[new] and not RANK[old] then RANK[old] = RANK[new] end
+end
+do
+  local top = {}
+  for _, v in pairs(SI) do
+    if type(v) == "table" and type(v.rarity) == "string" and v.rarity ~= "Limited" and not RANK[v.rarity] and tonumber(v.income) then
+      top[v.rarity] = math.max(top[v.rarity] or 0, tonumber(v.income))
+    end
+  end
+  local extra = {}
+  for r in pairs(top) do extra[#extra + 1] = r end
+  table.sort(extra, function(a, b) return top[a] < top[b] end)
+  for _, r in ipairs(extra) do RANKS[#RANKS + 1] = r RANK[r] = #RANKS end
+end
+T.RANKS = RANKS
 T.RANK = RANK
 local function clanState()
   local Cn = T.clan
@@ -854,6 +885,45 @@ local function bestPass()
   return true
 end
 T.bestPass = bestPass
+-- (v46, the user Dec 5: a new rarity comes after today's admin abuse - "for the main account do that for
+-- the time is like 12pm", so its stations are free for one of each new butter.) From PAUSE_FROM the main
+-- waxes no more of the best butter (held ones wait in hand, never sold); the index and Limiteds still
+-- wax. It ends once the update's new butters are all waxing or in the index here (new = not in
+-- SAB/team/si_known.txt, written before the update), or at PAUSE_UNTIL at the latest.
+T.PAUSE_FROM = tonumber(G.SAB_TEAM_PAUSE_FROM) or 1796493600 -- Dec 5 12:00 Edmonton
+T.PAUSE_UNTIL = tonumber(G.SAB_TEAM_PAUSE_UNTIL) or 1796515200 -- Dec 5 18:00 Edmonton
+T.KNOWN = "SAB/team/si_known.txt"
+T.newButters = {}
+do
+  local names = {}
+  for n, v in pairs(SI) do if type(v) == "table" and v.rarity ~= "Limited" then names[#names + 1] = n end end
+  table.sort(names)
+  local ok, txt = pcall(readfile, T.KNOWN)
+  if ok and type(txt) == "string" and txt ~= "" then
+    local known = {}
+    for n in txt:gmatch("[^\n]+") do known[n] = true end
+    for _, n in ipairs(names) do if not known[n] then T.newButters[key(n)] = n end end
+  else
+    pcall(writefile, T.KNOWN, table.concat(names, "\n"))
+  end
+  T.knownNames = names
+end
+function T.waxPause()
+  local t = os.time()
+  if T.pauseDone or t < T.PAUSE_FROM or t >= T.PAUSE_UNTIL then return false end
+  local IX = G.SAB and G.SAB.IX
+  if next(T.newButters) and IX and type(IX.need) == "table" and IX.disc then
+    local left = 0
+    for k in pairs(T.newButters) do if IX.need[k] then left = left + 1 end end
+    if left == 0 then
+      T.pauseDone = true
+      pcall(writefile, T.KNOWN, table.concat(T.knownNames, "\n"))
+      note("TEAM: the new butters are all waxing / in the index - back to waxing the best")
+      return false
+    end
+  end
+  return true
+end
 local function mainTick()
   local SAB = G.SAB
   local C = SAB.CFG
@@ -931,7 +1001,8 @@ local function mainTick()
     -- after that only while no alt has a station for it; plus whatever this account misses in its
     -- index (CHURN's AUTO INDEX keeps it: waxed once)
     local W = {}
-    if BEST and (mainFirst or not sushiRoom) then W[BEST] = true end
+    T.paused = T.waxPause()
+    if BEST and (mainFirst or not sushiRoom) and not T.paused then W[BEST] = true end
     for k in pairs(SAB.IX and SAB.IX.need or {}) do if ALL[k] then W[k] = true end end
     C.WaxOk = W
     -- its own index too (every row is +1% income): one of each waxed once, only while a station is free
@@ -964,7 +1035,7 @@ local function mainTick()
     end
   end
   if changed and os.clock() - (T.feed.syncAt or 0) > 20 then T.feed.syncAt = os.clock() pcall(SAB.IX.compute) pcall(SAB.IX.sync, true) end
-  if mainFirst and held and key(held) == BEST and myFree > 0 then
+  if mainFirst and held and key(held) == BEST and myFree > 0 and not T.paused then
     -- the main's own stack first: CHURN places it here (WaxOk)
     if C.Campfire then C.Campfire = false end
     if seated() then standUp() end
@@ -979,7 +1050,10 @@ local function mainTick()
     -- a Sushi is never sold: no alt has room, so it is waxed here, or (every station of the main busy
     -- too) it waits in hand for the next free one
     T.feed.heldSince = T.feed.heldSince or os.clock()
-    if myFree > 0 then
+    if T.bestOnly and T.paused then
+      T.mode = ("holding the %s: stations kept free for the new butters (one of each)"):format(tostring(held))
+      return
+    elseif myFree > 0 then
       if C.Campfire then C.Campfire = false end
       if seated() then standUp() end
       T.mode = T.bestOnly and ("waxing a " .. tostring(held) .. " here (no alt short of them has a free station)") or "waxing a Sushi here (every alt station is busy)"

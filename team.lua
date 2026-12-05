@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 48 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 49 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -2049,6 +2049,98 @@ function T.claimPecan(r)
   end
   T.refreshPass()
 end
+---------------------------------------------------------------- the Advent calendar (v49, Dec 5)
+-- 25 doors (AdventConfig), one more each day (5 at the launch); AdventAction "state" / "open", door /
+-- "butter". Every account opens every door it can (timed perks, potions, glazes, golden pulls, cash,
+-- decorations - no Robux anywhere). At 20 doors a free Limited (GingerbreadHouseButter) is claimed
+-- ("butter"): the user's top rule - a Limited only ever ends up on o_oFlame3. The main claims its own
+-- first; only if that one came into the hand (SAB/team/advent_hand.txt) does an alt claim, and only
+-- the way rank 20 Pecan Pies went: main here with empty hands, nothing else on, straight to the main.
+T.adv = { at = 0, msg = "", opened = 0, refused = {} }
+T.ADVENT_HAND = "SAB/team/advent_hand.txt"
+local function advRemote()
+  local R = RS:FindFirstChild("Remotes")
+  return R and R:FindFirstChild("AdventAction")
+end
+local function advState(r)
+  local ok, st = pcall(function() return r:InvokeServer("state") end)
+  return (ok and type(st) == "table") and st or nil
+end
+local function advOpened(st)
+  local o = {}
+  for k, v in pairs(type(st.opened) == "table" and st.opened or {}) do
+    if v == true and tonumber(k) then o[tonumber(k)] = true elseif tonumber(v) then o[tonumber(v)] = true end
+  end
+  return o
+end
+local function advButter(r)
+  local held = LP:GetAttribute("SquishyEquipped")
+  if held and held ~= "" then T.adv.msg = "advent butter waits: hands full" return end
+  if T.role == "alt" then
+    local okH, h = pcall(readfile, T.ADVENT_HAND)
+    if not (okH and type(h) == "string" and h:find("hand", 1, true)) then T.adv.msg = "advent butter waits: the main claims first" return end
+    local main, ms = mainHere()
+    local why
+    if not main or not (ms and ms.fresh) then why = "the main is not here"
+    elseif ms.holding and ms.holding ~= "" then why = "the main's hands are full"
+    elseif T.tr.active then why = "a pet trade is on"
+    else for _, s in ipairs(T.peers()) do if s.fresh and isLimited(s.holding) then why = s.name .. " is bringing one already" end end end
+    if why then T.adv.msg = "advent butter waits: " .. why T.lim.waitAt = os.clock() return end
+  end
+  local SAB = G.SAB
+  SAB.S.running = false
+  local t0 = os.clock()
+  while SAB.S.busy and os.clock() - t0 < 15 do task.wait(0.2) end
+  held = LP:GetAttribute("SquishyEquipped")
+  if SAB.S.busy or (held and held ~= "") then SAB.S.running = true return end
+  local ok, res = pcall(function() return r:InvokeServer("butter") end)
+  if not (ok and type(res) == "table" and res.ok) then
+    SAB.S.running = true
+    note("TEAM ADVENT: butter claim refused: " .. tostring(type(res) == "table" and (res.reason or res.text) or res))
+    return
+  end
+  t0 = os.clock()
+  repeat task.wait(0.2) until isLimited(LP:GetAttribute("SquishyEquipped")) or os.clock() - t0 > 8
+  local got = LP:GetAttribute("SquishyEquipped")
+  if isLimited(got) then
+    note("TEAM ADVENT: claimed the 20-door butter - " .. tostring(got) .. " in hand")
+    if T.role == "main" then pcall(writefile, T.ADVENT_HAND, "hand " .. tostring(got)) SAB.S.running = true
+    else limitedToMain() end
+  else
+    note("TEAM ADVENT: claimed the 20-door butter - not in the hand (" .. tostring(got) .. ")")
+    if T.role == "main" then pcall(writefile, T.ADVENT_HAND, "not in hand") end
+    SAB.S.running = true
+  end
+end
+function T.adventTick()
+  if os.clock() < T.adv.at then return end
+  T.adv.at = os.clock() + 300
+  local r = advRemote()
+  if not r then return end
+  local st = advState(r)
+  if not st then return end
+  if st.revealed == false or st.reachable == false then T.adv.msg = "advent not open" return end
+  local opened = advOpened(st)
+  local today = math.min(tonumber(st.today) or 0, 25)
+  local did = 0
+  for i = 1, today do
+    if not opened[i] and not T.adv.refused[i] then
+      local ok, res = pcall(function() return r:InvokeServer("open", i) end)
+      if ok and type(res) == "table" and res.ok then
+        did = did + 1
+        T.adv.opened = T.adv.opened + 1
+        note(("TEAM ADVENT: door %d opened%s"):format(i, res.text and (" - " .. tostring(res.text)) or ""))
+      else
+        T.adv.refused[i] = true -- (missed / not yet: asked again after a rejoin or a team reload)
+        note(("TEAM ADVENT: door %d not opened: %s"):format(i, tostring(type(res) == "table" and (res.reason or res.text) or res)))
+      end
+      task.wait(1.5)
+    end
+  end
+  if did > 0 then st = advState(r) or st end
+  T.adv.msg = ("advent: %d opened, today %d%s"):format(tonumber(st.openedCount) or 0, today, st.butter and ", butter claimed" or "")
+  if st.butterReady and not st.butter then advButter(r) end
+end
 T.conns = T.conns or {}
 T.conns[#T.conns + 1] = LP:GetAttributeChangedSignal("SquishyEquipped"):Connect(function()
   local held = LP:GetAttribute("SquishyEquipped")
@@ -2602,6 +2694,8 @@ task.spawn(function()
       local ok, err = pcall(T.role == "main" and mainTick or altTick)
       pcall(guildShop)
       pcall(guildJoin)
+      local okA, errA = pcall(T.adventTick)
+      if not okA then note("TEAM ADVENT error: " .. tostring(errA)) end
       local okSell, errSell = pcall(T.sellTick)
       if not okSell then note("TEAM PETS sell error: " .. tostring(errSell)) end
       local okG, didG = true, false

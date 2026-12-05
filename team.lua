@@ -2295,33 +2295,36 @@ local function poorerFor(k, price)
 end
 T.self = { at = 0, pulls = 0 }
 -- (v50, Dec 5 update: Auto Roll is free for every account - AutoRollFree, FreeAutoRoll, 4 s a roll)
--- An alt without the pass switches it on, with CHURN's choices (CHURN only sends them with the pass)
--- and the top rarity as its stop, so it rolls by itself at the campfire instead of walking to the lever.
--- AutoRollAction as the game's own menu sends it: "Toggle", true / "Rules", s / "Stop", rarity.
-T.ar = { at = 0, rulesAt = 0, stopAt = 0, padSince = nil, pad = nil }
+-- An alt without the pass switches it on (at its lever: the server takes "Toggle" only there - tried
+-- live) with the top rarity as its stop ("Stop", rarity - the free one has no butter choices), so it
+-- rolls by itself at the campfire. It pauses on a crate or a top-rarity butter; one lever pull (in
+-- selfRoll) starts it again - "Back" does not.
+T.ar = { at = 0, stopAt = 0, pausedSince = nil }
 local function freeAutoRoll()
   if T.role ~= "alt" or LP:GetAttribute("AutoRoll") == true or LP:GetAttribute("AutoRollFree") ~= true then return false end
   local R = RS:FindFirstChild("Remotes")
   local r = R and R:FindFirstChild("AutoRollAction")
   if not r then return false end
-  local IX = G.SAB and G.SAB.IX
-  if IX and type(IX.rulesNow) == "function" and os.clock() >= T.ar.rulesAt then
-    local okS, rs = pcall(IX.rulesNow)
-    local canon = type(IX.canon) == "function" and IX.canon or function(x) return x end
-    if okS and type(rs) == "string" and #rs <= 1900 and canon(LP:GetAttribute("AutoRollRules")) ~= canon(rs) then
-      T.ar.rulesAt = os.clock() + 10
-      pcall(function() r:FireServer("Rules", rs) end)
-    end
-  end
   local top = RANKS[#RANKS]
   if top and LP:GetAttribute("AutoRollStop") ~= top and os.clock() >= T.ar.stopAt then
     T.ar.stopAt = os.clock() + 30
     pcall(function() r:FireServer("Stop", top) end)
   end
   if LP:GetAttribute("AutoRollOn") ~= true and os.clock() >= T.ar.at then
-    T.ar.at = os.clock() + 30
+    T.ar.at = os.clock() + 60
+    local held = LP:GetAttribute("SquishyEquipped")
+    local SAB = G.SAB
+    local lp, w = SAB.QX.lever()
+    if (held and held ~= "") or not (lp and w) or T.tr.active then return true end
+    SAB.S.running = false
+    standUp()
+    local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if hrp then hrp.CFrame = w.CFrame * CFrame.new(0, 0, -4) end
+    task.wait(1)
     pcall(function() r:FireServer("Toggle", true) end)
-    note("TEAM: the free Auto Roll switched on")
+    task.wait(1.5)
+    SAB.S.running = true
+    note("TEAM: the free Auto Roll " .. (LP:GetAttribute("AutoRollOn") == true and "switched on" or "did not switch on"))
   end
   return true
 end
@@ -2332,9 +2335,10 @@ local function selfRoll()
   if T.role ~= "alt" or not T.up.max or os.clock() < T.self.at then return false end
   -- (v50) with the free Auto Roll on, the lever only for a butter it stopped on that nobody wants
   if LP:GetAttribute("AutoRollOn") == true then
-    local pn0 = padName()
-    if pn0 ~= T.ar.pad then T.ar.pad, T.ar.padSince = pn0, os.clock() end
-    if not pn0 or os.clock() - (T.ar.padSince or os.clock()) < 8 then return false end
+    if not LP:GetAttribute("AutoRollPaused") then T.ar.pausedSince = nil return false end
+    T.ar.pausedSince = T.ar.pausedSince or os.clock()
+    if os.clock() - T.ar.pausedSince < 6 then return false end
+    T.ar.pausedSince = nil -- paused: the lever pull below starts it again
   end
   local held = LP:GetAttribute("SquishyEquipped")
   -- (v42: an alt full of the best butter rolls with every station busy too - what it rolls is passed on)

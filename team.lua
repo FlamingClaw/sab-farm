@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 46 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 47 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -166,6 +166,7 @@ local function writeMe()
     "fill=" .. tostring(T.fill and T.fill.at > -1e9 and T.fill.best or ""), "fcap=" .. tostring(T.fill and T.fill.cap or 150),
     -- (v43) a rank 20 claim waits for empty hands: no butter is queued into them meanwhile
     "claimwait=" .. tostring(T.lim ~= nil and T.lim.waitAt ~= nil and os.clock() - T.lim.waitAt < 90),
+    "pause=" .. tostring(T.paused == true), -- (v47) the main's wax pause for the new butters
     "holding=" .. tostring(LP:GetAttribute("SquishyEquipped") or ""),
     "seated=" .. tostring(seated()), "open=" .. tostring(P.open or 0),
     "rank=" .. tostring(P.rank or ""), "points=" .. tostring(P.points or ""),
@@ -478,6 +479,14 @@ local function altTick()
   local F = (T.bestOnly and BEST and T.bestFill) and T.bestFill() or nil
   local full = F ~= nil and F.at > -1e9 and F.best >= F.cap
   T.full = full
+  -- (v47, the user Dec 5: while the main's wax pause runs nobody can take the best butter, and an alt
+  -- holding one (or waiting on one on its pad) stops rolling - its Derby points stall. So a full alt
+  -- then neither keeps nor waits for it: one in hand is sold, the rolls go on past it.)
+  local mainPaused = false
+  if full then
+    for _, s in ipairs(T.peers()) do if s.fresh and s.role == "main" and tostring(s.pause) == "true" then mainPaused = true end end
+  end
+  T.dropBest = full and mainPaused
   local giftWaiting = isGood(held)
   -- targets: always keep good butters; everything else only while a quest needs waxing/buying
   -- gifts from the main: Sushi is always waxed; another good butter only while this account still
@@ -499,7 +508,9 @@ local function altTick()
   for k in pairs(GOOD) do
     -- Sushi always; the others by what they earn against a Sushi and how many stations are free (above);
     -- one missing from the index once; else it is sold for cash
-    if full and k == BEST then
+    if full and k == BEST and T.dropBest then
+      Tg[k] = nil -- (v47: the main is paused - not kept, rolled past, one in hand sold)
+    elseif full and k == BEST then
       Tg[k] = true -- (kept, never sold: passed on to an account that needs it, or left on the pad)
     elseif altTakes(k, free) or (need[k] and free > 0) then Tg[k] = true takes[#takes + 1] = k elseif not (P.need or guildLate) then Tg[k] = nil end
   end
@@ -841,7 +852,7 @@ local function padHold(on)
 end
 T.padHold = padHold
 local function bestPass()
-  if T.role ~= "alt" or not (T.bestOnly and BEST) or not T.full then padHold(false) return false end
+  if T.role ~= "alt" or not (T.bestOnly and BEST) or not T.full or T.dropBest then padHold(false) return false end
   local held = LP:GetAttribute("SquishyEquipped")
   local hb = held ~= nil and held ~= "" and key(held) == BEST
   if not hb then

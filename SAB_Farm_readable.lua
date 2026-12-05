@@ -1,9 +1,9 @@
--- CHURN v34 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
+-- CHURN v35 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
 -- It buys ONLY the butters ticked in the BUTTERS tab (or what Auto Index / Best butter want), and it
 -- checks what is actually in your hands before waxing anything, so a butter someone gifts you is never
 -- placed. It never spends Robux: every Robux prompt is dropped while it runs. Limited butters are waxed
 -- only on CFG.MainAccount. With team.lua (loaded by altboot.lua) several accounts work as one team.
-local VERSION = "v34"
+local VERSION = "v35"
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local function toast(msg)
@@ -47,6 +47,11 @@ local CFG = {
     HugeFirst = true,    -- real teams: of two pets that score the same (a capped boost) the bigger one goes in, and a team is rebuilt for it
     Lite = false, HideHud = false, NoRender = false, FpsCap = 0, -- SETUP tab: smoother running
     RenderBlack = true,            -- STOP 3D shows black instead of Roblox's white
+    -- (v35, Dec 5) no __namecall hook: on Real any one slowly breaks the game (every game script's
+    -- method call ends in "C stack overflow" after 30-70 min - measured: hook removed 807 -> 6 errors
+    -- in 10 s). Robux stays blocked without it: every purchase prompt is closed the moment it opens and
+    -- Roblox's purchase window is kept hidden. Crates / Auto Roll replay what was learned before (saved).
+    NcHook = genv.SAB_NCHOOK == true, -- (getgenv().SAB_NCHOOK = true before loading: the hook back on)
     Calm = false,                  -- NO ANIMATIONS: switch off the game's own per-frame eye candy (stack squish, glaze rainbow...)
     HideBases = false,             -- don't draw other players' bases (they are still there: helping works)
     HideMine = false,              -- ... and your own base and stack tower too (the farm still works there)
@@ -6382,7 +6387,7 @@ function S.ncInstall()
     if not ok then G.SAB_NC = nil end
     return ok
 end
-pcall(S.ncInstall)
+if CFG.NcHook then pcall(S.ncInstall) end
 pcall(function() -- the recorder alone until the Robux guard below puts in the full handler
     local G = (type(getgenv) == "function" and getgenv()) or _G
     if type(G.SAB_NC) == "table" then

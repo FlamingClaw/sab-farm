@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 47 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 48 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1164,6 +1164,9 @@ T.mainTick = mainTick
 -- PetsData is visible to every client), writes the order to SAB/team/trade_<alt>.txt, invites,
 -- and both sides add exactly what the order says. An alt adds only spare pets, only for the main.
 T.pet = { tickAt = -1e9, msg = "", sent = 0, got = 0, trades = 0, fused = 0, nextAt = 0, auto = true }
+-- (v48, Dec 5) pet trading off across rejoins while SAB/team/pets_off.txt exists (the user paused trades
+-- during the admin abuse / update: the freezes hit the accounts that were trading)
+pcall(function() local ok, t = pcall(readfile, "SAB/team/pets_off.txt") if ok and type(t) == "string" and t ~= "" then T.pet.auto = false end end)
 T.tr = { active = false, state = nil, closed = nil }
 local HS = game:GetService("HttpService")
 local function SABx() return G.SAB end

@@ -1,15 +1,15 @@
-local cg="v34"local px=game:GetService("Players")local K=px.LocalPlayer or px.PlayerAdded:Wait()local function jE(y2)
+local cg="v35"local px=game:GetService("Players")local K=px.LocalPlayer or px.PlayerAdded:Wait()local function jE(y2)
 pcall(function()game:GetService("StarterGui"):SetCore("SendNotification",{Title="CHURN "..cg,Text=y2,Duration=6})
 end)end jE("script started")local function y3()local ag=game:GetService("ReplicatedStorage")local ak=game:GetService("Workspace")
-local py=game:GetService("UserInputService")local bl=(type(getgenv)=="function"and getgenv())or _G if type(bl.SAB_KILL)=="function"then pcall(bl.SAB_KILL)end
+local py=game:GetService("UserInputService")local a8=(type(getgenv)=="function"and getgenv())or _G if type(a8 .SAB_KILL)=="function"then pcall(a8 .SAB_KILL)end
 local z=(type(tick)=="function")and tick or os.clock local jF=(function()local y4,y5=pcall(function()return game:GetService("VirtualUser")end)return y4 and y5 or nil end)()
 local e={Targets={applepie=true},Collect=true,Every=60,SellJunk=true,NoWax=false,WaxOk=nil,MainAccount="o_oFlame3",
 Crates=true,CrateTicks={picniccrate=true},Rejoin=true,AutoStart=true,AutoRoll=false,ARrules="",ARstop="",Confirm=0.35,
 BuyGap=1.2,PlaceTries=3,PadDwell=0.7,PetBuy=false,PetWish=false,Pets={},AutoFuse=false,AutoBuild=false,Teams=false,
 TeamNormal="",TeamFull="",TeamGlaze="",TeamWax="",GlazeLead=45,DreamAllHuge=true,HugeFirst=true,Lite=false,HideHud=false,NoRender=false,FpsCap=0,
-RenderBlack=true,Calm=false,HideBases=false,HideMine=false,MemLimit=1250,Help=false,HelpGuild=false,Campfire=true,
-Ghost=false,GhostHelps=false,Quests=true,AutoIndex=false,Best=0,BestCrate=false,Shower=true,SnapGlaze=true,}local c={
-alive=true,running=false,busy=false,busyText="",holding=false,bought=0,placed=0,collected=0,sold=0,rolls=0,gifts=0,
+RenderBlack=true,NcHook=a8 .SAB_NCHOOK==true,Calm=false,HideBases=false,HideMine=false,MemLimit=1250,Help=false,
+HelpGuild=false,Campfire=true,Ghost=false,GhostHelps=false,Quests=true,AutoIndex=false,Best=0,BestCrate=false,
+Shower=true,SnapGlaze=true,}local c={alive=true,running=false,busy=false,busyText="",holding=false,bought=0,placed=0,collected=0,sold=0,rolls=0,gifts=0,
 placeFails=0,cashFails=0,sellFails=0,capHit=false,capMsg="",uiErrs=0,lastBuyAt=0,lastCollect=0,noCashUntil=0,
 matchSince=nil,boot=z(),plot=nil,reason="starting",level="wait",lastCarryDesc="",padSearchAt=-100,padPart=nil,padCands={},manualPad=nil,
 sellSpot=nil,sellSearchAt=-100,noSellSpot=false,catAt=0,crates=0,crateFails=0,tapWay=nil,capAt=0,carrySrc=nil,carryBlind=0,attrStale=0,
@@ -91,8 +91,8 @@ end function M.wanted(qh)if qh==nil then return false end local j8=M.key(qh)retu
 end function M.list()local c_={}for zR,gD in ipairs(M.base)do c_[M.key(gD[1])]={name=gD[1],title=gD[2],rar=gD[3],i=zR}end
 for Kh,ef in ipairs(ae.rarOrder)do local qi=false for Ki,zS in pairs(c_)do if zS.rar==ef then qi=true break end end
 if not qi and ef~="?"then local qj=ef:gsub("[^%w]","").."Crate"c_[M.key(qj)]={name=qj,title=ef.." Crate",rar=ef,i=50,guess=true}
-end end for qk,gE in pairs(M.seen)do local a8=c_[qk]or{i=100}a8 .name,a8 .title,a8 .rar=gE.name or a8 .name,gE.title or a8 .title,gE.rar or a8 .rar
-a8 .price,a8 .guess=gE.price or a8 .price,nil c_[qk]=a8 end local eg,gF={},{}for zT,zU in ipairs(p1)do eg[zU]=zT end
+end end for qk,gE in pairs(M.seen)do local a9=c_[qk]or{i=100}a9 .name,a9 .title,a9 .rar=gE.name or a9 .name,gE.title or a9 .title,gE.rar or a9 .rar
+a9 .price,a9 .guess=gE.price or a9 .price,nil c_[qk]=a9 end local eg,gF={},{}for zT,zU in ipairs(p1)do eg[zU]=zT end
 for zV,ql in ipairs(ae.rarOrder)do eg[ql]=eg[ql]or(20+zV)end for zW,eh in pairs(c_)do eh.k=zW eh.price=eh.price or al.price[eh.rar or""]
 gF[#gF+1]=eh end table.sort(gF,function(ck,cl)if ck.price and cl.price and ck.price~=cl.price then return ck.price<cl.price end
 local qm,qo=eg[ck.rar or""]or 99,eg[cl.rar or""]or 99 if qm~=qo then return qm<qo end if(ck.i or 100)~=(cl.i or 100)then return(ck.i or 100)<(cl.i or 100)end
@@ -362,12 +362,12 @@ end local k5=hj.HumanoidRootPart local hk=k5 .CFrame local sb,k6=j.title,"no ans
 local function sd()if not sc then return j.waiting or j.on end for KQ,B2 in ipairs(sc:GetChildren())do if B2:IsA("Model")then return true end end
 return false end for B3=1,3 do if not(j.waiting or j.on)or not sd()then j.waiting,j.on,j.quietUntil=false,false,z()+4
 return true,"already gone"end if(k5 .Position-k4 .Position).Magnitude>8 then ct(k4,j.prompt)end ah(0.12+0.15*B3)
-local a9={}j.replaying=true task.spawn(function()a9 .ok,a9 .v=pcall(function()return k2:InvokeServer("open")end)
-a9 .done=true end)ao(function()return a9 .done end,6)j.replaying=false local cx=a9 .v if a9 .done and a9 .ok and type(cx)=="table"and cx.ok then
+local a_={}j.replaying=true task.spawn(function()a_.ok,a_.v=pcall(function()return k2:InvokeServer("open")end)
+a_.done=true end)ao(function()return a_.done end,6)j.replaying=false local cx=a_.v if a_.done and a_.ok and type(cx)=="table"and cx.ok then
 c.crates,j.fails,j.nearFails=c.crates+1,0,0 j.waiting,j.on,j.quietUntil=false,false,z()+4 D(("OPENED %s -> %s (no window)"):format(sb,cx.prize and am(T(tostring(cx.prize)))or"?"))
 ao(function()local se=ad()return se~=nil and se~=B1 end,1.5)if(k5 .Position-hk.Position).Magnitude>8 then pcall(function()aE(hj,hk.Position,hk.Position+hk.LookVector)end)end
-return true,"opened"end k6=(a9 .done and a9 .ok and type(cx)=="table")and tostring(cx.reason or"refused, no reason given")
-or(a9 .done and("error: "..tostring(cx))or"no answer in 6s")ah(0.3)if not sd()then j.waiting,j.on,j.quietUntil=false,false,z()+4
+return true,"opened"end k6=(a_.done and a_.ok and type(cx)=="table")and tostring(cx.reason or"refused, no reason given")
+or(a_.done and("error: "..tostring(cx))or"no answer in 6s")ah(0.3)if not sd()then j.waiting,j.on,j.quietUntil=false,false,z()+4
 return true,"already gone"end end j.nearFails=(j.nearFails or 0)+1 D(("crate: the server would not open %s next to the stand (%s)"):format(sb,k6))
 return false,k6 end j.GIVEUP=600 function j.drop()local sf=ag:FindFirstChild("Remotes")local sh=sf and sf:FindFirstChild("CrateAction")
 local sj=c.plot and c.plot:FindFirstChild("CrateStand")local k7=sj and sj:FindFirstChild("Spot")local sk=aq()
@@ -479,12 +479,12 @@ end task.wait(0.4)end return false end function A.left(CH)local s_=CH:FindFirstC
 local tb=ta and ta:FindFirstChildWhichIsA("TextLabel",true)local lu=tb and tb.Text if type(lu)~="string"or lu:find("-",1,true)then return nil end
 local lv,td,te=lu:match("^%s*(%d+):(%d+):?(%d*)%s*$")if not lv then return nil end local tf=te~=""and(tonumber(lv)*3600+tonumber(td)*60+tonumber(te))or(tonumber(lv)*60+tonumber(td))
 return tf>0 and tf or nil end function A.waxes()local eU={}local th=c.plot and c.plot:FindFirstChild("WaxStations")
-if not th then return eU end local ti=o.srv()for K4,a_ in ipairs(th:GetChildren())do local lw=tonumber(a_:GetAttribute("PourEnd"))
-local tj=a_:GetAttribute("PourOwner")if a_:GetAttribute("HasSquishy")and a_:GetAttribute("PourId")and(tj==nil or tj==o.uid)then
-local lx=A.left(a_)local tk=lx and(ti+lx)or((lw and lw>ti)and lw or nil)if tk then local tl,tm=a_:FindFirstChild("SquishyPlaceHolder"),"?"
-if tl then for K5,tn in ipairs(tl:GetChildren())do if tn:IsA("Model")then tm=tn.Name break end end end local CI=tostring(a_:GetAttribute("Helpers")or"")
-local ly=0 for K6 in CI:gmatch("%d+")do ly=ly+1 end eU[#eU+1]={st=a_,ends=tk,sure=lx~=nil,id=a_:GetAttribute("PourId"),name=tm,helps=ly,
-long=a_:GetAttribute("PourLong")==true}end end end table.sort(eU,function(CJ,CK)return CJ.ends<CK.ends end)return eU
+if not th then return eU end local ti=o.srv()for K4,ba in ipairs(th:GetChildren())do local lw=tonumber(ba:GetAttribute("PourEnd"))
+local tj=ba:GetAttribute("PourOwner")if ba:GetAttribute("HasSquishy")and ba:GetAttribute("PourId")and(tj==nil or tj==o.uid)then
+local lx=A.left(ba)local tk=lx and(ti+lx)or((lw and lw>ti)and lw or nil)if tk then local tl,tm=ba:FindFirstChild("SquishyPlaceHolder"),"?"
+if tl then for K5,tn in ipairs(tl:GetChildren())do if tn:IsA("Model")then tm=tn.Name break end end end local CI=tostring(ba:GetAttribute("Helpers")or"")
+local ly=0 for K6 in CI:gmatch("%d+")do ly=ly+1 end eU[#eU+1]={st=ba,ends=tk,sure=lx~=nil,id=ba:GetAttribute("PourId"),name=tm,helps=ly,
+long=ba:GetAttribute("PourLong")==true}end end end table.sort(eU,function(CJ,CK)return CJ.ends<CK.ends end)return eU
 end function A.glazeCount()local to=ag:FindFirstChild("Remotes")local tp=to and to:FindFirstChild("EditStack")
 if not tp then return nil end local CL,eV=pcall(function()return tp:InvokeServer("State",nil)end)if not(CL and type(eV)=="table"and type(eV.state)=="table")then return nil end
 local lz,lA=0,{}for K7,hA in ipairs(eV.state.entries or{})do if hA.glaze and hA.glaze~=""then lz=lz+1 lA[hA.glaze]=(lA[hA.glaze]or 0)+1 end
@@ -573,10 +573,10 @@ end table.sort(hO)l9[#l9+1]={role=hN[2],team=e[hN[1]],names=hO,score=DM}end end 
 end)y.dreaming=false if not DO then y.dreamSig=nil end return y.dreamT end function y.owned(hP)local t1,mb={},{}
 for Lp,DP in ipairs(hP and hP.arriving or{})do t1[tostring(DP)]=true end for Lq,cK in ipairs(hP and hP.pets or{})do
 if not t1[tostring(cK.id)]then mb[#mb+1]={id=tostring(cK.id),name=cK.name,variant=cK.variant or"",named=cK.named or(cK.nickname and cK.nickname~="")}
-end end return mb end function y.have(t2,DQ,DR)local ba={[""]=0,Big=0,Huge=0}local t3={}for Lr,e_ in ipairs(y.owned(DQ))do
-t3[e_.id]=true if e_.name==t2 and ba[e_.variant]then ba[e_.variant]=ba[e_.variant]+1 end end if DR then for Ls,du in ipairs(o.recent or{})do
-if du.name==t2 and not t3[du.id]and z()-du.at<20 and ba[du.variant or""]then ba[du.variant or""]=ba[du.variant or""]+1 end
-end end return ba,ba[""]+ba.Big*y.unit("Big")+ba.Huge*y.unit("Huge")end function y.goal(t4)local t5=e.Pets[t4]
+end end return mb end function y.have(t2,DQ,DR)local bc={[""]=0,Big=0,Huge=0}local t3={}for Lr,e_ in ipairs(y.owned(DQ))do
+t3[e_.id]=true if e_.name==t2 and bc[e_.variant]then bc[e_.variant]=bc[e_.variant]+1 end end if DR then for Ls,du in ipairs(o.recent or{})do
+if du.name==t2 and not t3[du.id]and z()-du.at<20 and bc[du.variant or""]then bc[du.variant or""]=bc[du.variant or""]+1 end
+end end return bc,bc[""]+bc.Big*y.unit("Big")+bc.Huge*y.unit("Huge")end function y.goal(t4)local t5=e.Pets[t4]
 if t5 and tonumber(t5 .f)==-1 then return nil,0 end local t6=y.dream()local fa=t6 and t6[t4]if not fa then return nil,0 end
 return fa,fa[""]+fa.Big*y.unit("Big")+fa.Huge*y.unit("Huge")end function y.wantMore(mc,Lt,t7)if not t7 then return true end
 local md=e.Pets[mc]if md and(tonumber(md.f)==-1 or md.s)then return true end local DS,DT=y.goal(mc)if not DS then return true end
@@ -731,10 +731,10 @@ if not d.basesConn then d.basesConn=W(mT.DescendantAdded:Connect(function(dA)if 
 pcall(d.hideOne,dA)d.hideQ[#d.hideQ+1]=dA if dA.Parent and dA.Parent.Name=="SquishyStack"then d.dropIt(dA)end
 end end))end else for mV,vg in pairs(d.unseen)do pcall(function()if not mV.Parent then return end if type(vg)=="number"then mV.Transparency=vg else mV.Enabled=true end
 end)end d.unseen=setmetatable({},{__mode="k"})end end function d.blackOn(Ff)local mW=K:FindFirstChildOfClass("PlayerGui")
-local bc=mW and mW:FindFirstChild("SABBlack")if not Ff then if bc then bc:Destroy()end return end if bc then return end
-bc=Instance.new("ScreenGui")bc.Name,bc.ResetOnSpawn,bc.IgnoreGuiInset,bc.DisplayOrder="SABBlack",false,true,-1000
+local bd=mW and mW:FindFirstChild("SABBlack")if not Ff then if bd then bd:Destroy()end return end if bd then return end
+bd=Instance.new("ScreenGui")bd.Name,bd.ResetOnSpawn,bd.IgnoreGuiInset,bd.DisplayOrder="SABBlack",false,true,-1000
 local dB=Instance.new("Frame")dB.Name,dB.Size,dB.BorderSizePixel="Black",UDim2 .fromScale(1,1),0 dB.BackgroundColor3,dB.BackgroundTransparency=Color3 .new(0,0,0),0
-dB.Parent=bc bc.Parent=mW end function d.render(mX)e.NoRender=mX pcall(function()game:GetService("RunService"):Set3dRenderingEnabled(not mX)end)
+dB.Parent=bd bd.Parent=mW end function d.render(mX)e.NoRender=mX pcall(function()game:GetService("RunService"):Set3dRenderingEnabled(not mX)end)
 pcall(d.blackOn,mX and e.RenderBlack~=false)end d.CALM={"LocalScript.SquishyHandler","LocalScript.GlazeHandler","LocalScript.ConveyorHandler","LocalScript.DeckHandler",
 "PetHandler.Walker","PetHandler.Meadow","FloorTeleportHandler.SignDodge","BaseSkinHandler.Cannon","BaseSkinHandler.TeleportPads"}
 d.calmed,d.calmedF={},setmetatable({},{__mode="k"})function d.calmScan()if not e.Calm or type(getconnections)~="function"then return 0 end
@@ -787,9 +787,9 @@ ct(vB,dE)local vC=ad()if vC and not aP(vC)then local FA,FB=et(dE,function()retur
 if FA then c.sold,c.holding,c.sellFails=c.sold+1,false,0 D(("SOLD %s at %s via %s"):format(m_,gn(dE),FB))return true
 end end end end c.sellFails=c.sellFails+1 D("could not sell "..m_.." ("..c.sellFails..")")return false end local FC={"bounce","lift","lever","wheel","holder","waxstation","squishystack","shadow","crate","skin"}
 local function FD(dF)local ig=gn(dF):lower()for Ms,FE in ipairs(FC)do if ig:find(FE,1,true)then return 0 end end
-local bd,as=dF.Name:lower(),0 local function a0(FF,FG)return FF:find(FG,1,true)~=nil end if a0(bd,"collect")then as=as+60 end
-if a0(bd,"cash")or a0(bd,"money")then as=as+45 end if a0(bd,"income")or a0(bd,"claim")then as=as+35 end if a0(bd,"coin")or a0(bd,"earn")or a0(bd,"green")then as=as+20 end
-if bd=="pad"or bd=="touch"then as=as+25 end if as==0 and(a0(ig,"collect")or a0(ig,"cash")or a0(ig,"money"))then as=25 end
+local be,as=dF.Name:lower(),0 local function a0(FF,FG)return FF:find(FG,1,true)~=nil end if a0(be,"collect")then as=as+60 end
+if a0(be,"cash")or a0(be,"money")then as=as+45 end if a0(be,"income")or a0(be,"claim")then as=as+35 end if a0(be,"coin")or a0(be,"earn")or a0(be,"green")then as=as+20 end
+if be=="pad"or be=="touch"then as=as+25 end if as==0 and(a0(ig,"collect")or a0(ig,"cash")or a0(ig,"money"))then as=25 end
 if as==0 then return 0 end local fv=dF.Color if fv.G>0.5 and fv.G>fv.R*1.4 and fv.G>fv.B*1.4 then as=as+15 end
 if math.min(dF.Size.X,dF.Size.Y,dF.Size.Z)<2 then as=as+5 end return as end local function FH()if c.padPart and c.padPart.Parent then return c.padPart end
 if not c.plot or z()-c.padSearchAt<20 then return nil end c.padSearchAt=z()local ih,fw,na={},nil,29 for Mt,ii in ipairs(c.plot:GetDescendants())do
@@ -1035,8 +1035,8 @@ au("collecting money...",FW)elseif not aV and not c.matchSince and F.due()then a
 au("coming back...",F.goHome)elseif not c.busy then d.parkTick()end end function fJ(iK,GZ)if iK==c.running then return end
 c.running=iK if not GZ then e.AutoStart=iK end if iK then c.capHit,c.placeFails,c.cashFails,c.sellFails,c.crateFails=false,0,0,0,0
 j.lastFail,j.summonFails,j.ignoreUntil=0,0,0 c.noCashUntil,c.matchSince=0,nil c.lastCollect=z()c.plot=bI()or c.plot
-D("START")else c.reason="stopped"D("STOP")end end do local be=ej(ar.auto)if be==nil then be=ej(ar.autoOld)end
-if type(be)=="string"then be=be:gsub("%s+$","")if be~=""then c.autoload=be local G0=kn(be)D(G0 and("loaded config "..be)or("config "..be.." could not be loaded"))
+D("START")else c.reason="stopped"D("STOP")end end do local bf=ej(ar.auto)if bf==nil then bf=ej(ar.autoOld)end
+if type(bf)=="string"then bf=bf:gsub("%s+$","")if bf~=""then c.autoload=bf local G0=kn(bf)D(G0 and("loaded config "..bf)or("config "..bf.." could not be loaded"))
 end end end local l={bg=Color3 .fromRGB(12,13,18),panel=Color3 .fromRGB(19,21,28),panel2=Color3 .fromRGB(36,39,51),
 raise=Color3 .fromRGB(26,29,38),lit=Color3 .fromRGB(42,36,24),line=Color3 .fromRGB(44,48,62),text=Color3 .fromRGB(240,242,248),dim=Color3 .fromRGB(140,147,166),faint=Color3 .fromRGB(86,92,110),
 accent=Color3 .fromRGB(255,193,77),accent2=Color3 .fromRGB(255,128,60),ink=Color3 .fromRGB(30,21,6),good=Color3 .fromRGB(56,214,136),warn=Color3 .fromRGB(255,178,74),bad=Color3 .fromRGB(255,94,110),
@@ -1080,8 +1080,8 @@ local ot={start=dQ.Position,from=w9 .Position,moved=0,target=w9,input=dQ,onDrop=
 local ou ou=dQ.Changed:Connect(function()if dQ.UserInputState==Enum.UserInputState.End and dP[fY]==ot then dP[fY]=nil
 if ou then ou:Disconnect()end if oq then oq(ot.moved)end end end)end))end W(py.InputChanged:Connect(function(iT)
 if iT.UserInputType~=Enum.UserInputType.MouseMovement and iT.UserInputType~=Enum.UserInputType.Touch then return end
-for HE,bf in pairs(dP)do local ov=bf.target if ov and ov.Parent then local w_,xa=iT.Position.X-bf.start.X,iT.Position.Y-bf.start.Y
-bf.moved=math.max(bf.moved,math.abs(w_)+math.abs(xa))c.dragMoved[HE]=bf.moved ov.Position=UDim2 .new(bf.from.X.Scale,bf.from.X.Offset+w_,bf.from.Y.Scale,bf.from.Y.Offset+xa)
+for HE,bh in pairs(dP)do local ov=bh.target if ov and ov.Parent then local w_,xa=iT.Position.X-bh.start.X,iT.Position.Y-bh.start.Y
+bh.moved=math.max(bh.moved,math.abs(w_)+math.abs(xa))c.dragMoved[HE]=bh.moved ov.Position=UDim2 .new(bh.from.X.Scale,bh.from.X.Offset+w_,bh.from.Y.Scale,bh.from.Y.Offset+xa)
 end end end))W(py.InputEnded:Connect(function(iU)if iU.UserInputType~=Enum.UserInputType.MouseButton1 and iU.UserInputType~=Enum.UserInputType.Touch then return end
 for HF,iV in pairs(dP)do if iV.input==iU or iU.UserInputType==Enum.UserInputType.MouseButton1 then dP[HF]=nil
 if iV.onDrop then iV.onDrop(iV.moved)end end end end))local function Q(HG,HH,HI,HJ,HK,HL,HM)return L("TextLabel",{Text=HH,Position=HL or UDim2 .new(0,0,0,0),Size=HM or w2,BackgroundTransparency=1,
@@ -1135,18 +1135,18 @@ L("Frame",{Size=UDim2 .new(0,14,1,0),Position=UDim2 .new(1,-14,0,0),BackgroundCo
 a.tabs=L("Frame",{Position=UDim2 .new(0,0,0,V.head),Size=UDim2 .new(0,V.rail,1,-V.head),BackgroundTransparency=1,
 BorderSizePixel=0},a.root)a.railLine=L("Frame",{Size=UDim2 .new(0,1,1,-V.head),Position=UDim2 .new(0,V.rail-1,0,V.head),BackgroundColor3=l.line,
 BorderSizePixel=0},a.root)do local H6=a.list(a.tabs,3)pcall(function()H6 .HorizontalAlignment=Enum.HorizontalAlignment.Center end)
-a.pad(a.tabs,5,6,6,6)end a.railH=math.clamp(math.floor((V.h-V.head-12)/10)-3,20,34)local function bh(H7,H8,H9)
+a.pad(a.tabs,5,6,6,6)end a.railH=math.clamp(math.floor((V.h-V.head-12)/10)-3,20,34)local function bi(H7,H8,H9)
 local iY=L("TextButton",{Text=H7,Font=af.b,TextSize=15,TextColor3=l.text,TextTransparency=0.45,Size=UDim2 .new(1,0,0,a.railH),BackgroundColor3=l.raise,BackgroundTransparency=1,BorderSizePixel=0,
 AutoButtonColor=false,LayoutOrder=#a.tabsAll+1},a.tabs)aa(iY,9)local xo=L("Frame",{Size=UDim2 .new(0,3,0.56,0),Position=UDim2 .new(0,-5,0.22,0),BackgroundColor3=l.accent,
 BorderSizePixel=0,Visible=false},iY)aa(xo,2)a.tabsAll[#a.tabsAll+1]={b=iY,bar=xo,name=H8,sub=H9}return iY end
-a.tabFarm=bh("🏠","Home","what the farm is doing")a.tabRun=bh("🌾","Farm","the buy - wax - collect loop")a.tabBut=bh("🧈","Butters","what gets bought and waxed")
-a.tabCrt=bh("📦","Crates","which crates get opened")a.tabPet=bh("🐾","Pets","adopt, wish, fuse")a.tabTeam=bh("👥","Teams","the right pets at the right moment")
-a.tabSrv=bh("🤝","Server","helping, campfire, ghost")a.tabAdm=bh("⚡","Admin","admin abuse and its boosts")a.tabSet=bh("⚙","Settings","configs, startup, performance")
-a.tabAlt=bh("🔗","Alts","several accounts working together")local function bi()local oF=L("ScrollingFrame",{Position=UDim2 .new(0,V.rail,0,V.head+V.status+10),
+a.tabFarm=bi("🏠","Home","what the farm is doing")a.tabRun=bi("🌾","Farm","the buy - wax - collect loop")a.tabBut=bi("🧈","Butters","what gets bought and waxed")
+a.tabCrt=bi("📦","Crates","which crates get opened")a.tabPet=bi("🐾","Pets","adopt, wish, fuse")a.tabTeam=bi("👥","Teams","the right pets at the right moment")
+a.tabSrv=bi("🤝","Server","helping, campfire, ghost")a.tabAdm=bi("⚡","Admin","admin abuse and its boosts")a.tabSet=bi("⚙","Settings","configs, startup, performance")
+a.tabAlt=bi("🔗","Alts","several accounts working together")local function bj()local oF=L("ScrollingFrame",{Position=UDim2 .new(0,V.rail,0,V.head+V.status+10),
 Size=UDim2 .new(1,-V.rail,1,-(V.head+V.status+10)),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=l.accent,ScrollBarImageTransparency=0.35,
 CanvasSize=UDim2 .new(0,0,0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollingDirection=Enum.ScrollingDirection.Y,Visible=false},a.root)
-a.list(oF,8)a.pad(oF,8,2,10,12)return oF end a.farm,a.run,a.but,a.crt,a.pet,a.team,a.srv,a.adm,a.set=bi(),bi(),bi(),bi(),bi(),bi(),bi(),bi(),bi()
-a.farm.Visible=true a.alt=bi()do local f1=a.farm local xp=a.row(f1,34)a.startB=aj(xp,"START",l.good,14,UDim2 .new(0,0,0,0),UDim2 .new(0.7,-3,1,0))
+a.list(oF,8)a.pad(oF,8,2,10,12)return oF end a.farm,a.run,a.but,a.crt,a.pet,a.team,a.srv,a.adm,a.set=bj(),bj(),bj(),bj(),bj(),bj(),bj(),bj(),bj()
+a.farm.Visible=true a.alt=bj()do local f1=a.farm local xp=a.row(f1,34)a.startB=aj(xp,"START",l.good,14,UDim2 .new(0,0,0,0),UDim2 .new(0.7,-3,1,0))
 a.startB.Font=af.x a.grad(a.startB,l.white,Color3 .fromRGB(215,215,215),90)a.killB=aj(xp,"KILL",l.raise,12,UDim2 .new(0.7,3,0,0),UDim2 .new(0.3,-3,1,0))
 a.killB.TextColor3=l.bad a.stroke(a.killB,l.bad,0.5)local H_=a.row(f1,44)local function f2(xq,Ia,xr)local iZ=L("Frame",{Position=UDim2 .new((xq-1)/xr,xq>1 and 2 or 0,0,0),Size=UDim2 .new(1/xr,-4,1,0),
 BackgroundColor3=l.panel,BorderSizePixel=0},H_)aa(iZ,9)a.stroke(iZ,l.line,0.3)local i0=Q(iZ,"0",14,l.text,true,UDim2 .new(0,0,0,5),UDim2 .new(1,0,0,18))
@@ -1258,8 +1258,8 @@ Legendary=Color3 .fromRGB(255,210,70),Mythic=Color3 .fromRGB(255,90,150),Exotic=
 function a.flag(o1,xS,xT,xU)if xU then o1 .Text=xU end o1 .BackgroundColor3=xS and xT or l.bg o1 .TextColor3=xS and a.ink(xT)or l.dim
 end function o.paintRow(xV)local c0=o.rows and o.rows[xV]if not c0 then return end local c1=e.Pets[xV]or{}local xW=tonumber(c1 .f)==-1
 a.flag(c0 .b,c1 .b,l.good)a.flag(c0 .g,c1 .g,l.accent,c1 .g and"BIG"or"ANY")a.flag(c0 .w,c1 .w,l.warn)a.flag(c0 .f,not xW,l.good,xW and"KEEP"or"AUTO")
-if c0 .row then c0 .row.BackgroundColor3=(c1 .b or c1 .w)and l.lit or l.raise end end function o.flag(o2,ja)local bj=e.Pets[o2]or{}
-if ja=="f"then bj.f=tonumber(bj.f)~=-1 and-1 or nil elseif bj[ja]then bj[ja]=nil else bj[ja]=true end e.Pets[o2]=(bj.b or bj.g or bj.w or bj.f)and bj or nil
+if c0 .row then c0 .row.BackgroundColor3=(c1 .b or c1 .w)and l.lit or l.raise end end function o.flag(o2,ja)local bk=e.Pets[o2]or{}
+if ja=="f"then bk.f=tonumber(bk.f)~=-1 and-1 or nil elseif bk[ja]then bk[ja]=nil else bk[ja]=true end e.Pets[o2]=(bk.b or bk.g or bk.w or bk.f)and bk or nil
 o.paintRow(o2)end function o.paintAll()for IE in pairs(o.rows or{})do o.paintRow(IE)end if a.pbT then O(a.pbT,e.PetBuy,"AUTO ADOPT: ON","AUTO ADOPT: OFF")
 O(a.pwT,e.PetWish,"AUTO WISH: ON","AUTO WISH: OFF")O(a.pfT,e.AutoFuse,"AUTO FUSE: ON","AUTO FUSE: OFF")end end
 function y.planText(IF)local xX=y.dreamT if not xX then return"working the plan out..."end local IG,IH=y.needFor(""),y.needFor("Big")
@@ -1400,20 +1400,20 @@ else a.cfgMsg.Text="name the config and save it first"end end a.cfgMsg.TextColor
 local yw,yx=Ax()a.autoMsg.Text=yw and("installed. "..yx)or("failed: "..yx)a.autoMsg.TextColor3=yw and l.good or l.bad
 D(a.autoMsg.Text)end)N(a.startT,function()e.AutoStart=not e.AutoStart O(a.startT,e.AutoStart,"START FARMING ON LOAD: ON","START FARMING ON LOAD: OFF")
 end)N(a.rejT,function()e.Rejoin=not e.Rejoin O(a.rejT,e.Rejoin,"AUTO REJOIN: ON","AUTO REJOIN: OFF")end)N(a.rejB,function()en("you asked")end)
-local bk=false N(a.minB,function()bk=not bk a.tabs.Visible,a.railLine.Visible,a.railBg.Visible=not bk,not bk,not bk
-if bk then for Nd,Jk in ipairs(a.tabKeys)do a[Jk].Visible=false end a.strip.Position,a.strip.Size=UDim2 .new(0,8,0,V.head+6),UDim2 .new(1,-16,0,V.status)
+local bl=false N(a.minB,function()bl=not bl a.tabs.Visible,a.railLine.Visible,a.railBg.Visible=not bl,not bl,not bl
+if bl then for Nd,Jk in ipairs(a.tabKeys)do a[Jk].Visible=false end a.strip.Position,a.strip.Size=UDim2 .new(0,8,0,V.head+6),UDim2 .new(1,-16,0,V.status)
 else a.strip.Position,a.strip.Size=UDim2 .new(0,V.rail+8,0,V.head+6),UDim2 .new(1,-(V.rail+16),0,V.status)aW(xR)
-end a.root.Size=UDim2 .new(0,V.w,0,bk and(V.head+V.status+12)or V.h)a.minB.Text=bk and"+"or"-"end)local function jx()
+end a.root.Size=UDim2 .new(0,V.w,0,bl and(V.head+V.status+12)or V.h)a.minB.Text=bl and"+"or"-"end)local function jx()
 if not c.alive then return end c.alive,c.running=false,false pcall(d.restoreAll)pcall(gs)for Ne,Jl in ipairs(jH)do pcall(function()Jl:Disconnect()end)end
-pcall(function()if type(bl.SAB_NC)=="table"and bl.SAB_NC.h==c.ncH then bl.SAB_NC.h=nil end end)if c.hidPurchaseApp then pcall(function()c.hidPurchaseApp.Enabled=true end)end
-pcall(function()oj:Destroy()end)pcall(function()xA:Destroy()end)if bl.SAB_KILL==jx then bl.SAB_KILL=nil end end
-bl.SAB_KILL=jx N(a.killB,jx)N(a.xB,jx)w8(a.title,a.root,function()b8(a.root)c.winPos=iS(a.root)or c.winPos end)
-local function yy()local ge,c4=c.reason,c.level if c.busy then ge,c4=c.busyText,"ok"elseif not c.running then
+pcall(function()if type(a8 .SAB_NC)=="table"and a8 .SAB_NC.h==c.ncH then a8 .SAB_NC.h=nil end end)if c.hidPurchaseApp then pcall(function()c.hidPurchaseApp.Enabled=true end)end
+pcall(function()oj:Destroy()end)pcall(function()xA:Destroy()end)if a8 .SAB_KILL==jx then a8 .SAB_KILL=nil end
+end a8 .SAB_KILL=jx N(a.killB,jx)N(a.xB,jx)w8(a.title,a.root,function()b8(a.root)c.winPos=iS(a.root)or c.winPos
+end)local function yy()local ge,c4=c.reason,c.level if c.busy then ge,c4=c.busyText,"ok"elseif not c.running then
 local Nf,yz,Jm=wa()if c.capHit then ge,c4=yz,"bad"else ge,c4="[stopped] "..yz,(Jm=="bad")and"bad"or"idle"end c.reason,c.level=ge,c4
 end local d1=c.running and l.good or(c.capHit and l.bad or l.dim)if a.lit.dot~=d1 then a.lit.dot=d1 a.dot.BackgroundColor3,a.tgDot.BackgroundColor3,a.runL.TextColor3,a.pillEdge.Color=d1,d1,d1,d1
 a.runL.Text=c.running and"RUNNING"or(c.capHit and"BLOCKED"or"STOPPED")end if a.lit.tg~=c.hidden then a.lit.tg=c.hidden a.tgRoot.BackgroundColor3=c.hidden and l.panel2 or l.accent end
 if c.hidden then return end a.put(a.reason,ge)if a.lit.bar~=c4 then a.lit.bar=c4 a.bar.BackgroundColor3=G1[c4]or l.dim end
-if bk then return end if a.lit.run~=c.running then a.lit.run=c.running a.startB.Text,a.startB.BackgroundColor3=c.running and"STOP"or"START",c.running and l.warn or l.good
+if bl then return end if a.lit.run~=c.running then a.lit.run=c.running a.startB.Text,a.startB.BackgroundColor3=c.running and"STOP"or"START",c.running and l.warn or l.good
 a.startB.TextColor3=l.ink end O(a.startT,e.AutoStart,"START FARMING ON LOAD: ON","START FARMING ON LOAD: OFF")
 O(a.crateT,e.Crates,"OPEN CRATES: ON","OPEN CRATES: OFF")O(a.arT,e.AutoRoll,"AUTO ROLL: ON","AUTO ROLL: OFF")
 local ce=z8()if a.farm.Visible then local Jn,Jo=gp()a.put(a.sBought,tostring(c.bought))a.put(a.sPlaced,tostring(c.placed))a.put(a.sSold,tostring(c.sold))
@@ -1432,7 +1432,7 @@ if a.passInfo then a.put(a.passInfo,d.passText())end end if a.team.Visible then 
 a.put(a.helpL,"help  "..((e.Help or e.HelpGuild)and F.msg or"off"))a.put(a.campL,"camp  "..(e.Campfire and H.msg or"off")..(d.ghostMode()>0 and(d.hold and" | ghost: hidden"or" | ghost: up")or""))
 a.put(a.questL,"quests  "..(e.Quests and(J.msg~=""and J.msg or"checking...")or"off"))a.put(a.ixL,q.msg)local yC=(E.rec.on and"on"or"")..(E.rec.off and((E.rec.on and"/"or"").."off")or"")
 a.put(a.arL,E.msg~=""and E.msg or("auto roll  %s | knows %s%s"):format(E.isOn()and"running"or"stopped",yC~=""and yC or"nothing yet",#E.rec.rules>0 and" + choices"or""))
-if a.lit.arL~=(E.msg~="")then a.lit.arL=(E.msg~="")a.arL.TextColor3=E.msg~=""and l.warn or l.dim end end end bl.SAB={S=c,CFG=e,EV=ab,U=a,sg=oj,CAT=ae,LEARN=al,buildList=f9,
+if a.lit.arL~=(E.msg~="")then a.lit.arL=(E.msg~="")a.arL.TextColor3=E.msg~=""and l.warn or l.dim end end end a8 .SAB={S=c,CFG=e,EV=ab,U=a,sg=oj,CAT=ae,LEARN=al,buildList=f9,
 logAll=d6,evAll=d7,AR=E,CR=M,PF=d,PX=o,TM=A,CRATE=j,FU=y,HX=F,CF=H,QX=J,IX=q,SH=P,saveConfig=em,loadConfig=kn,setAutoload=ko}
 D(cg.." loaded")if c.uiErrs>0 then D("UI: "..c.uiErrs.." properties skipped")end aW("farm")b8(a.root)b8(a.tgRoot)
 if iP then pcall(function()W(iP:GetPropertyChangedSignal("ViewportSize"):Connect(function()task.wait(0.2)b8(a.root)
@@ -1445,7 +1445,7 @@ a.secB.Text=tostring(e.Every)pcall(d.applyAll)pcall(yy)task.spawn(function()loca
 local yE=ej(ar.exec)if yE and not yE:find("SAB autoloader v2",1,true)then gM(ar.exec,ar.stub)D("autoexec updated: it now loads the newest version from GitHub")
 end a.autoMsg.Text=(ej(ar.exec)~=nil)and"autoexec loader is installed (loads from GitHub)"or"not installed yet"
 pcall(AD)end)task.spawn(function()while c.alive do local Jp,Jq=pcall(yy)if not Jp then D("UI ERR "..tostring(Jq))end
-task.wait((c.hidden or bk)and 1.5 or 0.4)end end)task.spawn(function()local Jr,Js=pcall(AL)if not Jr then D("HOOK ERR "..tostring(Js))end
+task.wait((c.hidden or bl)and 1.5 or 0.4)end end)task.spawn(function()local Jr,Js=pcall(AL)if not Jr then D("HOOK ERR "..tostring(Js))end
 end)task.spawn(function()pcall(zu)if j.loadSeq and not j.learned then local jy={}for yF=1,20 do if j.loadSeq[yF]then jy[#jy+1]=j.loadSeq[yF]end end
 if#jy>0 then j.learned={seq=jy,mode=j.loadMode}D("remembered how to open crates directly")end end if kh()then D(("catalog: %d butters in %d rarities"):format(ae.n,#ae.rarOrder))end
 local Jt,yG=pcall(FM)if Jt and yG and c.alive and not c.manualPad then c.manualPad=yG end end)task.spawn(function()
@@ -1477,8 +1477,8 @@ local cf=pp.SAB_NC if type(cf)=="table"and cf.old then return true end cf={BLOCK
 local JO=(type(newcclosure)=="function")and newcclosure or function(JN)return JN end local yQ=(type(setnamecallmethod)=="function")and setnamecallmethod or nil
 cf.old=hookmetamethod(game,"__namecall",JO(function(yR,...)local yS=cf.h if yS then local yT=getnamecallmethod()
 local JP,JQ=pcall(yS,yR,yT,...)if JP and JQ==cf.BLOCK then return nil end if yQ then yQ(yT)end end return cf.old(yR,...)
-end))end)if not yU then pp.SAB_NC=nil end return yU end pcall(c.ncInstall)pcall(function()local pq=(type(getgenv)=="function"and getgenv())or _G
-if type(pq.SAB_NC)=="table"then pq.SAB_NC.h=function(JR,JS,...)if c.alive then pcall(c.ncRec,JR,JS,...)end return nil end
+end))end)if not yU then pp.SAB_NC=nil end return yU end if e.NcHook then pcall(c.ncInstall)end pcall(function()
+local pq=(type(getgenv)=="function"and getgenv())or _G if type(pq.SAB_NC)=="table"then pq.SAB_NC.h=function(JR,JS,...)if c.alive then pcall(c.ncRec,JR,JS,...)end return nil end
 c.ncH=pq.SAB_NC.h end end)pcall(function()local d2=getgenv and getgenv()or _G c.robuxBlocked=0 d2 .SAB_NOROBUX=d2 .SAB_NOROBUX or{n=0,last=""}
 if type(hookmetamethod)=="function"and type(getnamecallmethod)=="function"then local bH=d2 .SAB_NOROBUX local c5=game:GetService("MarketplaceService")
 local JT={PromptGift=true,PromptLimitedSquishy=true,PromptMultMoneyGamepass=true,PromptServerLuck=true,PromptShopCrate=true,PromptTimeSkip=true,PromptDoubleOfflineEarnings=true,FinishWaxOffer=true}

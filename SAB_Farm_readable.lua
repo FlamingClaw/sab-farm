@@ -1,9 +1,9 @@
--- CHURN v33 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
+-- CHURN v34 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
 -- It buys ONLY the butters ticked in the BUTTERS tab (or what Auto Index / Best butter want), and it
 -- checks what is actually in your hands before waxing anything, so a butter someone gifts you is never
 -- placed. It never spends Robux: every Robux prompt is dropped while it runs. Limited butters are waxed
 -- only on CFG.MainAccount. With team.lua (loaded by altboot.lua) several accounts work as one team.
-local VERSION = "v33"
+local VERSION = "v34"
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local function toast(msg)
@@ -6082,7 +6082,8 @@ local function kill()
     pcall(PF.restoreAll)
     pcall(saveLearn)
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
-    if CRATE.oldNC then pcall(function() hookmetamethod(game, "__namecall", CRATE.oldNC) end) end
+    -- (the one __namecall hook stays for the session: only this CHURN's handler is taken out)
+    pcall(function() if type(genv.SAB_NC) == "table" and genv.SAB_NC.h == S.ncH then genv.SAB_NC.h = nil end end)
     if S.hidPurchaseApp then pcall(function() S.hidPurchaseApp.Enabled = true end) end
     pcall(function() sg:Destroy() end)
     pcall(function() tg:Destroy() end)
@@ -6341,30 +6342,57 @@ task.spawn(function() -- keep what the crates taught us
     end
 end)
 pcall(AR.watchCache)
-if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
-    pcall(function()
+-- ONE __namecall hook per game session (v34, Dec 5): the executor (Real) now overflows the C stack
+-- for every game script once two __namecall hooks are stacked (measured: one hook 0 errors, two
+-- stacked 5000 in 10 s - the game froze). So the hook is installed once, kept in getgenv().SAB_NC,
+-- and calls whatever handler the running CHURN put in SAB_NC.h; a reload swaps the handler, KILL
+-- clears it (the hook then only passes calls on). Both jobs live in that one handler: the crate /
+-- Auto Roll recorder below and the Robux guard further down.
+-- Rule for the handler: before the game's call is passed on, nothing in it may call a method (no
+-- :GetAttribute, :FindFirstChild, ...). A method call replaces the call in progress, and the game's
+-- own message would be lost. Reading .Name and plain tables is fine.
+S.ncRec = function(self, m, ...) -- the crate / Auto Roll recorder
+    if S.alive and (m == "InvokeServer" or m == "FireServer") then
+        local ok, nm = pcall(function() return self.Name end)
+        if ok and nm == "CrateAction" and not CRATE.replaying then pcall(CRATE.saw, m, ...)
+        elseif ok and nm == "AutoRollAction" and not AR.replaying then pcall(AR.saw, m, ...) end
+    end
+end
+function S.ncInstall()
+    local G = (type(getgenv) == "function" and getgenv()) or _G
+    if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then return false end
+    local NC = G.SAB_NC
+    if type(NC) == "table" and NC.old then return true end
+    NC = { BLOCK = {} }
+    G.SAB_NC = NC
+    local ok = pcall(function()
         local wrap = (type(newcclosure) == "function") and newcclosure or function(f) return f end
-        local old
-        -- Rule for this hook: before the game's call is passed on, nothing in here may call a method
-        -- (no :GetAttribute, :FindFirstChild, ...). A method call replaces the call in progress, and the
-        -- game's own message would be lost. Reading .Name and plain tables is fine.
         local setNC = (type(setnamecallmethod) == "function") and setnamecallmethod or nil
-        old = hookmetamethod(game, "__namecall", wrap(function(self, ...)
-            local m = getnamecallmethod()
-            if S.alive and (m == "InvokeServer" or m == "FireServer") then
-                local ok, nm = pcall(function() return self.Name end)
-                if ok and nm == "CrateAction" and not CRATE.replaying then pcall(CRATE.saw, m, ...)
-                elseif ok and nm == "AutoRollAction" and not AR.replaying then pcall(AR.saw, m, ...) end
+        NC.old = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+            local h = NC.h
+            if h then
+                local m = getnamecallmethod()
+                local okH, r = pcall(h, self, m, ...)
+                if okH and r == NC.BLOCK then return nil end
                 if setNC then setNC(m) end -- belt and braces: make sure the game's call is the one that goes
             end
-            return old(self, ...)
+            return NC.old(self, ...)
         end))
-        CRATE.oldNC = old
     end)
+    if not ok then G.SAB_NC = nil end
+    return ok
 end
+pcall(S.ncInstall)
+pcall(function() -- the recorder alone until the Robux guard below puts in the full handler
+    local G = (type(getgenv) == "function" and getgenv()) or _G
+    if type(G.SAB_NC) == "table" then
+        G.SAB_NC.h = function(self, m, ...) if S.alive then pcall(S.ncRec, self, m, ...) end return nil end
+        S.ncH = G.SAB_NC.h
+    end
+end)
 -- NO ROBUX PROMPTS. The farm never buys with Robux, and on a PC executor every Robux prompt opens a
 -- confirmation window outside the game (it can stall the client). So, for as long as the farm runs
--- (installed after the hook above, so the KILL that puts that one back removes this one too):
+-- (part of the one __namecall handler above, S.ncInstall; KILL takes the handler out):
 --  * every MarketplaceService "Prompt..." call is dropped, whoever makes it (the game's own buttons too:
 --    the Auto Roll pass on an account without it, an empty golden pull, the shop...);
 --  * the remotes that ask the server to open one (Prompt*, FinishWaxOffer, the guild's paid quest Refresh
@@ -6381,14 +6409,15 @@ pcall(function()
         local BLOCK = { PromptGift = true, PromptLimitedSquishy = true, PromptMultMoneyGamepass = true, PromptServerLuck = true,
             PromptShopCrate = true, PromptTimeSkip = true, PromptDoubleOfflineEarnings = true, FinishWaxOffer = true }
         pcall(function()
-            local wrap = (type(newcclosure) == "function") and newcclosure or function(f) return f end
-            local old
-            -- same rule as the hook above: no method calls in here before the call is passed on
-            old = hookmetamethod(game, "__namecall", wrap(function(self, ...)
-                local m = getnamecallmethod()
-                if S.alive and self == MPS and type(m) == "string" and m:sub(1, 6) == "Prompt" then
+            local NC = G.SAB_NC
+            if type(NC) ~= "table" then return end
+            -- the one handler (see S.ncInstall): the recorder, then the guard; NC.BLOCK = the call is dropped
+            NC.h = function(self, m, ...)
+                if not S.alive then return nil end
+                pcall(S.ncRec, self, m, ...)
+                if self == MPS and type(m) == "string" and m:sub(1, 6) == "Prompt" then
                     NR.n, NR.last = NR.n + 1, m
-                    return nil
+                    return NC.BLOCK
                 end
                 if m == "FireServer" or m == "InvokeServer" then
                     local ok, nm = pcall(function() return self.Name end)
@@ -6397,11 +6426,12 @@ pcall(function()
                     if ok and nm == "ClanRequest" and (a1 == "refresh" or (a1 == "create" and a3 == "robux")) then nm = "ClanRequest " .. a1 end
                     if ok and (BLOCK[nm] or nm == "ClanRequest refresh" or nm == "ClanRequest create") and S.alive then
                         NR.n, NR.last = NR.n + 1, nm
-                        return nil
+                        return NC.BLOCK
                     end
                 end
-                return old(self, ...)
-            end))
+                return nil
+            end
+            S.ncH = NC.h
         end)
         -- opened by the server anyway: close it before the store window comes up
         local function closer(ev, finish)

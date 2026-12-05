@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 49 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 50 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -2294,10 +2294,48 @@ local function poorerFor(k, price)
   return best
 end
 T.self = { at = 0, pulls = 0 }
+-- (v50, Dec 5 update: Auto Roll is free for every account - AutoRollFree, FreeAutoRoll, 4 s a roll)
+-- An alt without the pass switches it on, with CHURN's choices (CHURN only sends them with the pass)
+-- and the top rarity as its stop, so it rolls by itself at the campfire instead of walking to the lever.
+-- AutoRollAction as the game's own menu sends it: "Toggle", true / "Rules", s / "Stop", rarity.
+T.ar = { at = 0, rulesAt = 0, stopAt = 0, padSince = nil, pad = nil }
+local function freeAutoRoll()
+  if T.role ~= "alt" or LP:GetAttribute("AutoRoll") == true or LP:GetAttribute("AutoRollFree") ~= true then return false end
+  local R = RS:FindFirstChild("Remotes")
+  local r = R and R:FindFirstChild("AutoRollAction")
+  if not r then return false end
+  local IX = G.SAB and G.SAB.IX
+  if IX and type(IX.rulesNow) == "function" and os.clock() >= T.ar.rulesAt then
+    local okS, rs = pcall(IX.rulesNow)
+    local canon = type(IX.canon) == "function" and IX.canon or function(x) return x end
+    if okS and type(rs) == "string" and #rs <= 1900 and canon(LP:GetAttribute("AutoRollRules")) ~= canon(rs) then
+      T.ar.rulesAt = os.clock() + 10
+      pcall(function() r:FireServer("Rules", rs) end)
+    end
+  end
+  local top = RANKS[#RANKS]
+  if top and LP:GetAttribute("AutoRollStop") ~= top and os.clock() >= T.ar.stopAt then
+    T.ar.stopAt = os.clock() + 30
+    pcall(function() r:FireServer("Stop", top) end)
+  end
+  if LP:GetAttribute("AutoRollOn") ~= true and os.clock() >= T.ar.at then
+    T.ar.at = os.clock() + 30
+    pcall(function() r:FireServer("Toggle", true) end)
+    note("TEAM: the free Auto Roll switched on")
+  end
+  return true
+end
+T.freeAutoRoll = freeAutoRoll
 local function selfRoll()
   -- a maxed alt with stations to spare rolls its own lever; CHURN (UPGRADES) buys and waxes what
   -- beats the weakest butter in its stack. 6 stations stay free for the main's Sushis.
   if T.role ~= "alt" or not T.up.max or os.clock() < T.self.at then return false end
+  -- (v50) with the free Auto Roll on, the lever only for a butter it stopped on that nobody wants
+  if LP:GetAttribute("AutoRollOn") == true then
+    local pn0 = padName()
+    if pn0 ~= T.ar.pad then T.ar.pad, T.ar.padSince = pn0, os.clock() end
+    if not pn0 or os.clock() - (T.ar.padSince or os.clock()) < 8 then return false end
+  end
   local held = LP:GetAttribute("SquishyEquipped")
   -- (v42: an alt full of the best butter rolls with every station busy too - what it rolls is passed on)
   if (held and held ~= "") or (freeStations() <= (T.bestOnly and 0 or T.RES_HI) and not (T.bestOnly and T.full)) then return false end
@@ -2694,6 +2732,7 @@ task.spawn(function()
       local ok, err = pcall(T.role == "main" and mainTick or altTick)
       pcall(guildShop)
       pcall(guildJoin)
+      pcall(freeAutoRoll)
       local okA, errA = pcall(T.adventTick)
       if not okA then note("TEAM ADVENT error: " .. tostring(errA)) end
       local okSell, errSell = pcall(T.sellTick)

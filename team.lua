@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 53 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 54 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -2072,6 +2072,44 @@ function T.claimPecan(r)
   end
   T.refreshPass()
 end
+---------------------------------------------------------------- housekeeping (v54, Dec 5)
+-- The user: "set the memory limit to 1600 and save it for all configs. Delete outdated ... useless
+-- configuration". Every 30 min each account saves its config (SAB/configs/acct_<name>.txt), so what it
+-- loads on the next join is today's choices - before, the saved file still had the Blueberry Pie /
+-- Sushi ticks and adopt + wish on 13 pets from days ago until this module put them right. The main also
+-- clears the bridge's old command folders (SAB/bridge/<ms>/: one per command, never cleaned - 223 by
+-- Dec 5) older than 2 h, and the decompiled dumps (SAB/dec_*.txt, derbypage.txt) older probes left.
+T.MEMLIMIT = tonumber(G.SAB_TEAM_MEMLIMIT) or 1600
+T.hk = { saveAt = os.clock() + 120, cleanAt = os.clock() + 60 }
+function T.housekeep()
+  local SAB = G.SAB
+  if not SAB then return end
+  if SAB.CFG.MemLimit ~= T.MEMLIMIT then SAB.CFG.MemLimit = T.MEMLIMIT end
+  if os.clock() >= T.hk.saveAt and SAB.saveConfig then
+    T.hk.saveAt = os.clock() + 1800
+    pcall(SAB.saveConfig, "acct_" .. LP.Name)
+  end
+  if T.role == "main" and os.clock() >= T.hk.cleanAt and type(listfiles) == "function" then
+    T.hk.cleanAt = os.clock() + 3600
+    local gone = 0
+    local okL, dirs = pcall(listfiles, "SAB/bridge")
+    for _, d in ipairs(okL and dirs or {}) do
+      local id = tonumber(tostring(d):match("(%d+)[/\\]?$"))
+      if id and id > 1e12 and id / 1000 < os.time() - 7200 and isfolder(d) then
+        if pcall(delfolder, d) then gone = gone + 1 end
+      end
+    end
+    local okF, fs = pcall(listfiles, "SAB")
+    for _, f in ipairs(okF and fs or {}) do
+      local n = tostring(f):gsub("\\", "/"):match("[^/]+$") or ""
+      if (n:match("^dec_.*%.txt$") or n == "derbypage.txt") and isfile(f) then
+        if pcall(delfile, f) then gone = gone + 1 end
+      end
+    end
+    if gone > 0 then note(("TEAM: cleared %d old bridge folders / dumps"):format(gone)) end
+  end
+end
+
 ---------------------------------------------------------------- the Advent calendar (v49, Dec 5)
 -- 25 doors (AdventConfig), one more each day (5 at the launch); AdventAction "state" / "open", door /
 -- "butter". Every account opens every door it can (timed perks, potions, glazes, golden pulls, cash,
@@ -2760,6 +2798,7 @@ task.spawn(function()
       pcall(guildShop)
       pcall(guildJoin)
       pcall(freeAutoRoll)
+      pcall(T.housekeep)
       local okA, errA = pcall(T.adventTick)
       if not okA then note("TEAM ADVENT error: " .. tostring(errA)) end
       local okSell, errSell = pcall(T.sellTick)

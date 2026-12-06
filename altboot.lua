@@ -3,7 +3,7 @@
   Loads the bridge and CHURN, then the multi-account settings:
     o_oFlame3 (main): Auto Roll on, keeps Sushi + Dotonbori crates (its Sushi waxes are what the alts help)
     every other account (alt): see team.lua (quest-aware keep/sell, gifts never sold, campfire rules)
-    all: help waxes, quests, memory limit 3000 MB, and NO automatic rejoins (scripts can't rejoin a private
+    all: help waxes, quests, memory limit 1600 MB, and NO automatic rejoins (scripts can't rejoin a private
     server, so CHURN's fallback would land in a public one)
 ]]
 local MAIN = "o_oFlame3"
@@ -37,7 +37,7 @@ CFG.Rejoin = false
 S.rejoining = true
 CFG.Help = true
 CFG.Quests = true
-CFG.MemLimit = 1200 -- (the user's cap; Real itself is capped at 1024 MB)
+CFG.MemLimit = 1600 -- (the user's cap, Dec 5: was 1200; helps pause at 90% = 1440 MB)
 -- pets: every account's four role teams under the same names (the main's saved teams are called
 -- this; the alts' are made by AUTO BUILD the first time they have pets for them). The whole pet side
 -- (plan, buying, fusing, building, switching) works only with these set.

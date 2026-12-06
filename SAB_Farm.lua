@@ -1,4 +1,4 @@
-local cg="v35"local px=game:GetService("Players")local K=px.LocalPlayer or px.PlayerAdded:Wait()local function jE(y2)
+local cg="v36"local px=game:GetService("Players")local K=px.LocalPlayer or px.PlayerAdded:Wait()local function jE(y2)
 pcall(function()game:GetService("StarterGui"):SetCore("SendNotification",{Title="CHURN "..cg,Text=y2,Duration=6})
 end)end jE("script started")local function y3()local ag=game:GetService("ReplicatedStorage")local ak=game:GetService("Workspace")
 local py=game:GetService("UserInputService")local a8=(type(getgenv)=="function"and getgenv())or _G if type(a8 .SAB_KILL)=="function"then pcall(a8 .SAB_KILL)end
@@ -7,8 +7,8 @@ local e={Targets={applepie=true},Collect=true,Every=60,SellJunk=true,NoWax=false
 Crates=true,CrateTicks={picniccrate=true},Rejoin=true,AutoStart=true,AutoRoll=false,ARrules="",ARstop="",Confirm=0.35,
 BuyGap=1.2,PlaceTries=3,PadDwell=0.7,PetBuy=false,PetWish=false,Pets={},AutoFuse=false,AutoBuild=false,Teams=false,
 TeamNormal="",TeamFull="",TeamGlaze="",TeamWax="",GlazeLead=45,DreamAllHuge=true,HugeFirst=true,Lite=false,HideHud=false,NoRender=false,FpsCap=0,
-RenderBlack=true,NcHook=a8 .SAB_NCHOOK==true,Calm=false,HideBases=false,HideMine=false,MemLimit=1250,Help=false,
-HelpGuild=false,Campfire=true,Ghost=false,GhostHelps=false,Quests=true,AutoIndex=false,Best=0,BestCrate=false,
+RenderBlack=true,NcHook=a8 .SAB_NCHOOK==true,FarmSpeed=0.1,Calm=false,HideBases=false,HideMine=false,MemLimit=1250,
+Help=false,HelpGuild=false,Campfire=true,Ghost=false,GhostHelps=false,Quests=true,AutoIndex=false,Best=0,BestCrate=false,
 Shower=true,SnapGlaze=true,}local c={alive=true,running=false,busy=false,busyText="",holding=false,bought=0,placed=0,collected=0,sold=0,rolls=0,gifts=0,
 placeFails=0,cashFails=0,sellFails=0,capHit=false,capMsg="",uiErrs=0,lastBuyAt=0,lastCollect=0,noCashUntil=0,
 matchSince=nil,boot=z(),plot=nil,reason="starting",level="wait",lastCarryDesc="",padSearchAt=-100,padPart=nil,padCands={},manualPad=nil,
@@ -546,7 +546,7 @@ lT=lT+math.min(lR-lS,lU)end return lT end local Di=(1+bv("income"))*(1+(hH.socia
 local Dj=1+bv("luck")+(hG.luckyPull or 0)+(hH.socialLuck or 0)local tK=Dj*(1+bv("newFind"))*(1+bv("rollSpeed"))
 local e4=math.log(Di)local Dk=math.max(tonumber(K:GetAttribute("WaxStations"))or 18,1)local lV=(1+bv("waxSpeed")+bv("longWax"))*(1+(hH.socialWax or 0))
 +math.min(hG.waxStir or 0,lP("waxStirPerMinute"))/60/Dk local Dl=1-(1-bv("headStart"))*(1-(hH.socialHeadStart or 0))
-if hF=="farm"then return e4+0.7*math.log(tK)+0.1*math.log(lV)end if hF=="full"then return e4+0.4*math.log(lV)+0.02*math.log(tK)end
+if hF=="farm"then return e4+0.7*math.log(tK)+(tonumber(e.FarmSpeed)or 0.1)*math.log(lV)end if hF=="full"then return e4+0.4*math.log(lV)+0.02*math.log(tK)end
 if hF=="glaze"then return y.glazeGain(bv("glaze"),bv("glazeUp"))+0.001*e4 end if hF=="wax"then return-math.log(1-0.5*Dl)+0.001*e4+0.001*math.log(lV)end
 return e4 end function y.kinds(Dm)local tL,lW={},{}for Ld,e5 in ipairs(Dm)do local tM=e5 .name.."|"..(e5 .variant or"")
 local bX=tL[tM]if not bX then bX={name=e5 .name,variant=e5 .variant or"",n=0,ids={}}tL[tM]=bX lW[#lW+1]=bX end
@@ -563,7 +563,7 @@ return aD,y.score(tN,tU)end function y.best(DB,DC,DD,hL)hL=hL or{}local l3=y.kin
 local DG,DH=y.bestKinds(DB,l3,DD,l4)local l5,l6={},{}for Li,DI in ipairs(DG)do local tW,e8=l3[DI],nil for Lj,l7 in ipairs(tW.ids)do if hL[tostring(l7)]and not l5[l7]then e8=l7 break end end
 if not e8 then for Lk,tX in ipairs(tW.ids)do if not l5[tX]then e8=tX break end end end l5[e8]=true l6[#l6+1]=tostring(e8)
 end return l6,DH end function y.dream()local tY=o.info()if not(tY and type(tY.Pets)=="table")then return nil end
-local l8=y.slots()local tZ=y.needFor("").."|"..y.needFor("Big").."|"..l8 .."|"..e.TeamNormal..e.TeamFull..e.TeamGlaze..e.TeamWax..tostring(e.DreamAllHuge)
+local l8=y.slots()local tZ=y.needFor("").."|"..y.needFor("Big").."|"..l8 .."|"..e.TeamNormal..e.TeamFull..e.TeamGlaze..e.TeamWax..tostring(e.DreamAllHuge).."|"..tostring(e.FarmSpeed)
 if y.dreamSig==tZ and y.dreamT then return y.dreamT end if y.dreaming then return y.dreamT end y.dreaming=true
 local DO=pcall(function()local hM={}for Ll,DJ in ipairs(o.order())do for Lm,DK in ipairs(e.DreamAllHuge~=false and{"Huge"}or{"","Big","Huge"})do hM[#hM+1]={name=DJ,variant=DK,n=l8,ids={}}end
 end local e9,l9={},{}for Ln,hN in ipairs(y.ROLES)do if e[hN[1]]~=""then local DL,DM=y.bestKinds(hN[2],hM,l8,nil,{[""]=1,Big=y.unit("Big"),Huge=y.unit("Huge")})

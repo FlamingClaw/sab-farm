@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 52 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 53 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -460,6 +460,7 @@ end
 T.wantIdx = wantIdx
 
 ---------------------------------------------------------------- alt rules
+T.ALT_FARM_SPEED = tonumber(G.SAB_TEAM_ALT_FARM_SPEED) or 1
 -- (v42) a best butter just left the hands (placed on a station): the stack count is read again now
 local function fillWatch(held)
   local b = BEST ~= nil and held ~= nil and held ~= "" and key(held) == BEST
@@ -475,6 +476,13 @@ local function altTick()
   -- (v42, the user Nov 29: "do not try to farm glaze on any alts" - an alt whose stack is full of the
   -- best butter, the ones waxing now counted, waxes no more of them: they go to the alts that still
   -- need them, then to the main. Read before CFG is touched: it waits on the server.)
+  -- (v53, the user Dec 5: a Huge Snail in the alts' teams - wax speed counts as much as luck in their
+  -- farm team, the one they wear between placements; CHURN v36 CFG.FarmSpeed)
+  if C.FarmSpeed ~= nil and C.FarmSpeed ~= T.ALT_FARM_SPEED then
+    C.FarmSpeed = T.ALT_FARM_SPEED
+    if SAB.FU then SAB.FU.dreamSig, SAB.FU.rsCache, SAB.FU.rsN = nil, {}, 0 end
+    note(("TEAM: wax speed weight in the farm team set to %s"):format(tostring(T.ALT_FARM_SPEED)))
+  end
   fillWatch(held)
   local F = (T.bestOnly and BEST and T.bestFill) and T.bestFill() or nil
   local full = F ~= nil and F.at > -1e9 and F.best >= F.cap

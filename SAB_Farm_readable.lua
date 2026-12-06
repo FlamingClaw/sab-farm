@@ -1,9 +1,9 @@
--- CHURN v35 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
+-- CHURN v36 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
 -- It buys ONLY the butters ticked in the BUTTERS tab (or what Auto Index / Best butter want), and it
 -- checks what is actually in your hands before waxing anything, so a butter someone gifts you is never
 -- placed. It never spends Robux: every Robux prompt is dropped while it runs. Limited butters are waxed
 -- only on CFG.MainAccount. With team.lua (loaded by altboot.lua) several accounts work as one team.
-local VERSION = "v35"
+local VERSION = "v36"
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local function toast(msg)
@@ -51,7 +51,11 @@ local CFG = {
     -- method call ends in "C stack overflow" after 30-70 min - measured: hook removed 807 -> 6 errors
     -- in 10 s). Robux stays blocked without it: every purchase prompt is closed the moment it opens and
     -- Roblox's purchase window is kept hidden. Crates / Auto Roll replay what was learned before (saved).
-    NcHook = genv.SAB_NCHOOK == true, -- (getgenv().SAB_NCHOOK = true before loading: the hook back on)
+    NcHook = genv.SAB_NCHOOK == true,
+    -- (v36, Dec 5) how much wax speed counts in the farm team (worn between placements, so its speed
+    -- pets work on every running wax): 0.1 = luck first. The team module sets 1 on the alts (the user:
+    -- a Huge Snail in their farm team, less luck is fine).
+    FarmSpeed = 0.1, -- (getgenv().SAB_NCHOOK = true before loading: the hook back on)
     Calm = false,                  -- NO ANIMATIONS: switch off the game's own per-frame eye candy (stack squish, glaze rainbow...)
     HideBases = false,             -- don't draw other players' bases (they are still there: helping works)
     HideMine = false,              -- ... and your own base and stack tower too (the farm still works there)
@@ -2495,7 +2499,7 @@ function FU.score(role, list)
     -- an hour, which over ~3 days of farming is worth about as much as +20% money: so speed counts 0.4
     -- of money there. While stations wait for Apple Pies, luck fills them and speed only brings the
     -- glaze sooner, so it counts a little.
-    if role == "farm" then return lm + 0.7 * math.log(pie) + 0.1 * math.log(speed) end
+    if role == "farm" then return lm + 0.7 * math.log(pie) + (tonumber(CFG.FarmSpeed) or 0.1) * math.log(speed) end
     if role == "full" then return lm + 0.4 * math.log(speed) + 0.02 * math.log(pie) end
     if role == "glaze" then return FU.glazeGain(cap("glaze"), cap("glazeUp")) + 0.001 * lm end
     if role == "wax" then return -math.log(1 - 0.5 * hs) + 0.001 * lm + 0.001 * math.log(speed) end
@@ -2587,7 +2591,7 @@ function FU.dream() -- the plan: the best team for each role if you owned every 
     local I = PX.info()
     if not (I and type(I.Pets) == "table") then return nil end
     local slots = FU.slots()
-    local sig = FU.needFor("") .. "|" .. FU.needFor("Big") .. "|" .. slots .. "|" .. CFG.TeamNormal .. CFG.TeamFull .. CFG.TeamGlaze .. CFG.TeamWax .. tostring(CFG.DreamAllHuge)
+    local sig = FU.needFor("") .. "|" .. FU.needFor("Big") .. "|" .. slots .. "|" .. CFG.TeamNormal .. CFG.TeamFull .. CFG.TeamGlaze .. CFG.TeamWax .. tostring(CFG.DreamAllHuge) .. "|" .. tostring(CFG.FarmSpeed)
     if FU.dreamSig == sig and FU.dreamT then return FU.dreamT end
     if FU.dreaming then return FU.dreamT end
     FU.dreaming = true

@@ -460,7 +460,7 @@ end
 T.wantIdx = wantIdx
 
 ---------------------------------------------------------------- alt rules
-T.ALT_FARM_SPEED = tonumber(G.SAB_TEAM_ALT_FARM_SPEED) or 1
+T.ALT_FARM_SPEED = tonumber(G.SAB_TEAM_ALT_FARM_SPEED) or 2 -- (1 kept Kitsune + Goldfish: tried live)
 -- (v42) a best butter just left the hands (placed on a station): the stack count is read again now
 local function fillWatch(held)
   local b = BEST ~= nil and held ~= nil and held ~= "" and key(held) == BEST

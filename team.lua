@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 50 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 51 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1515,6 +1515,18 @@ local function econCompute()
       end
     end
   end
+  -- (v51, the user Dec 5: "make sure all the pets that are mythic and below get dealt with ... get all
+  -- the huges ... and then after all that has settled, continue with the exotics and cosmics") While a
+  -- Huge or Big of a pet below Exotic is still missing anywhere, no Exotic / Cosmic is adopted or wished
+  -- (the pen's share goes to the missing ones); copies already owned still go to the main to be fused.
+  if G.SAB_TEAM_LOWFIRST ~= false then
+    local low = false
+    for n in pairs(e.short) do if not isHigh(n) then low = true end end
+    if low then
+      for n in pairs(e.wanted) do if isHigh(n) and not e.short[n] then e.wanted[n] = nil end end
+      e.lowFirst = true
+    end
+  end
   -- a spare lower pet that would better an alt's teams goes there (the weakest accounts first)
   table.sort(acc, function(x, y) return (x.score or 0) < (y.score or 0) end)
   for _, a in ipairs(acc) do
@@ -1556,6 +1568,7 @@ local function econCompute()
   L[#L + 1] = "wanted=" .. table.concat(w, ",")
   local sh = {} for n, t in pairs(e.short) do for who, v in pairs(t) do sh[#sh + 1] = ("%s:%s:%d:%d"):format(n, who, v.H, v.B) end end
   L[#L + 1] = "short=" .. table.concat(sh, ",")
+  if e.lowFirst then L[#L + 1] = "lowfirst=1" end
   for who, l in pairs(e.sell) do L[#L + 1] = "sell_" .. who .. "=" .. table.concat(l, ",") end
   for who, l in pairs(e.move) do L[#L + 1] = "move_" .. who .. "=" .. table.concat(l, ",") end
   pcall(writefile, ECON, table.concat(L, "\n"))
@@ -1582,6 +1595,10 @@ local function sellTick()
   if not (e and e.t and os.time() - e.t < 300) then return end
   local list = e.sell[T.me]
   if not list or #list == 0 then return end
+  -- (v51) the adopt / wish choices first: a pet sold here must not be wished for again (Dec 5: the main
+  -- sold its spare Jellyfish, then wished 5 times for one before the next choices came)
+  T.pet.tickAt = -1e9
+  pcall(T.petTicks)
   local S0 = SABx()
   local d = petD()
   if not d then return end

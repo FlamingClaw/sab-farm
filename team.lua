@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 51 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 52 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1355,12 +1355,10 @@ T.econRead = econRead
 local function targets()
   local e = T.role == "main" and T.econ or econRead()
   if e and e.t and os.time() - e.t < 600 then return e.wanted end
-  local names = {}
-  for _, n in ipairs(planList()) do names[n] = true end
-  local S0 = SABx()
-  local I = S0 and S0.PX.info()
-  for n in pairs(I and I.Pets or {}) do if isHigh(n) then names[n] = true end end
-  return names
+  -- (v52, the user Dec 5: "make sure ... it doesn't wish or even buy stuff that isn't necessary
+  -- anymore or at whatever point") no fresh list from the main: nothing is adopted or wished (it used
+  -- to fall back to every Exotic / Cosmic and the whole plan)
+  return {}
 end
 T.targets = targets
 local function petTicks()

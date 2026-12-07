@@ -1,16 +1,16 @@
-local cg="v37"local px=game:GetService("Players")local K=px.LocalPlayer or px.PlayerAdded:Wait()local function jF(y2)
+local cg="v38"local px=game:GetService("Players")local K=px.LocalPlayer or px.PlayerAdded:Wait()local function jF(y2)
 pcall(function()game:GetService("StarterGui"):SetCore("SendNotification",{Title="CHURN "..cg,Text=y2,Duration=6})
 end)end jF("script started")local function y3()local ag=game:GetService("ReplicatedStorage")local ak=game:GetService("Workspace")
 local py=game:GetService("UserInputService")local a8=(type(getgenv)=="function"and getgenv())or _G if type(a8 .SAB_KILL)=="function"then pcall(a8 .SAB_KILL)end
 local z=(type(tick)=="function")and tick or os.clock local jG=(function()local y4,y5=pcall(function()return game:GetService("VirtualUser")end)return y4 and y5 or nil end)()
 local e={Targets={applepie=true},Collect=true,Every=60,SellJunk=true,NoWax=false,WaxOk=nil,MainAccount="o_oFlame3",
-Crates=true,CrateTicks={picniccrate=true},Rejoin=true,AutoStart=true,AutoRoll=false,ARrules="",ARstop="",Confirm=0.35,
-BuyGap=1.2,PlaceTries=3,PadDwell=0.7,PetBuy=false,PetWish=false,Pets={},AutoFuse=false,AutoBuild=false,Teams=false,
-TeamNormal="",TeamFull="",TeamGlaze="",TeamWax="",GlazeLead=45,DreamAllHuge=true,HugeFirst=true,Lite=false,HideHud=false,NoRender=false,FpsCap=0,
-RenderBlack=true,NcHook=a8 .SAB_NCHOOK==true,FarmSpeed=0.1,Calm=false,HideBases=false,HideMine=false,MemLimit=1250,
-Help=false,HelpGuild=false,GuildXpBuy=false,Campfire=true,Ghost=false,GhostHelps=false,Quests=true,AutoIndex=false,
-Best=0,BestCrate=false,Shower=true,SnapGlaze=true,}local c={alive=true,running=false,busy=false,busyText="",holding=false,
-bought=0,placed=0,collected=0,sold=0,rolls=0,gifts=0,placeFails=0,cashFails=0,sellFails=0,capHit=false,capMsg="",uiErrs=0,lastBuyAt=0,lastCollect=0,noCashUntil=0,
+Crates=true,CrateTicks={},Rejoin=true,AutoStart=true,AutoRoll=false,ARrules="",ARstop="",Confirm=0.35,BuyGap=1.2,PlaceTries=3,PadDwell=0.7,
+PetBuy=false,PetWish=false,Pets={},AutoFuse=false,AutoBuild=false,Teams=false,TeamNormal="",TeamFull="",TeamGlaze="",TeamWax="",GlazeLead=45,
+DreamAllHuge=true,HugeFirst=true,Lite=false,HideHud=false,NoRender=false,FpsCap=0,RenderBlack=true,NcHook=a8 .SAB_NCHOOK==true,
+FarmSpeed=0.1,Calm=false,HideBases=false,HideMine=false,MemLimit=1250,Help=false,HelpGuild=false,GuildXpBuy=false,
+Campfire=true,Ghost=false,GhostHelps=false,Quests=true,AutoIndex=false,Best=0,BestCrate=false,Shower=true,SnapGlaze=true,
+}local c={alive=true,running=false,busy=false,busyText="",holding=false,bought=0,placed=0,collected=0,sold=0,rolls=0,gifts=0,
+placeFails=0,cashFails=0,sellFails=0,capHit=false,capMsg="",uiErrs=0,lastBuyAt=0,lastCollect=0,noCashUntil=0,
 matchSince=nil,boot=z(),plot=nil,reason="starting",level="wait",lastCarryDesc="",padSearchAt=-100,padPart=nil,padCands={},manualPad=nil,
 sellSpot=nil,sellSearchAt=-100,noSellSpot=false,catAt=0,crates=0,crateFails=0,tapWay=nil,capAt=0,carrySrc=nil,carryBlind=0,attrStale=0,
 config="default",autoload=nil,selfPath=nil,rejoining=false,winPos=nil,togPos=nil,hidden=false,}local ab={name=nil,rar=nil,at=z(),seq=0,init=nil,initAt=0,gift=nil,giftAt=0}

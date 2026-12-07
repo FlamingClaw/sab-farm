@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 55 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 56 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -2085,6 +2085,36 @@ function T.housekeep()
   local SAB = G.SAB
   if not SAB then return end
   if SAB.CFG.MemLimit ~= T.MEMLIMIT then SAB.CFG.MemLimit = T.MEMLIMIT end
+  -- (v56, the user Dec 7: "picnic crate is still being selected to stop on") a crate ticked by hand
+  -- once stays in the saved config for good (PicnicCrate from when Picnic was the top rarity): any
+  -- crate tick below the best butter's rarity is cleared and the config saved - the best crate is
+  -- still chosen by BEST CRATE itself.
+  local CT = SAB.CFG.CrateTicks
+  local bestRar = BESTNAME and SI[BESTNAME] and SI[BESTNAME].rarity
+  if type(CT) == "table" and next(CT) and bestRar and RANK[bestRar] and SAB.CR and SAB.CR.list then
+    local okL, list = pcall(SAB.CR.list)
+    local rarOf = {}
+    for _, a in ipairs(okL and list or {}) do if a.k then rarOf[a.k] = a.rar end end
+    local gone = {}
+    for k, on in pairs(CT) do
+      local r = rarOf[k] or tostring(k):match("^(.-)crate$")
+      local rk = r and (RANK[r] or RANK[(r:gsub("^%l", string.upper))])
+      if on and rk and rk < RANK[bestRar] then CT[k] = nil gone[#gone + 1] = k end
+    end
+    if #gone > 0 then
+      note("TEAM: cleared old crate ticks: " .. table.concat(gone, ", "))
+      if SAB.IX and SAB.IX.sync then pcall(SAB.IX.sync, true) end
+      T.hk.saveAt = 0
+    end
+  end
+  -- the main's Auto Roll stop rarity: only the top one (Picnic stopped it on every Picnic+ butter)
+  local top = RANKS[#RANKS]
+  if T.role == "main" and top and LP:GetAttribute("AutoRollStop") and LP:GetAttribute("AutoRollStop") ~= top and os.clock() >= (T.hk.stopAt or 0) then
+    T.hk.stopAt = os.clock() + 60
+    local R = RS:FindFirstChild("Remotes")
+    local r = R and R:FindFirstChild("AutoRollAction")
+    if r then pcall(function() r:FireServer("Stop", top) end) note("TEAM: Auto Roll stop rarity set to " .. top) end
+  end
   if os.clock() >= T.hk.saveAt and SAB.saveConfig then
     T.hk.saveAt = os.clock() + 1800
     pcall(SAB.saveConfig, "acct_" .. LP.Name)
@@ -2424,6 +2454,43 @@ local function selfRoll()
   return true
 end
 T.selfRoll = selfRoll
+-- (v56, the user Dec 7: "nothing was happening" on the main - a Carnival Crate it opened left a butter
+-- nobody wants on its pad, the game's Auto Roll stays stopped after a crate / a stop, and nothing pulled
+-- the lever again.) Every account with Auto Roll on: stopped (AutoRollPaused) for 8 s, or the same
+-- butter nobody here wants sitting on the pad for 20 s -> one lever pull (it rolls the pad on and
+-- starts Auto Roll again). Never over a butter this account wants (CHURN buys it), with full hands,
+-- during a pet trade, or more often than every 15 s.
+T.unstick = { at = 0, pad = nil, padSince = nil, pausedSince = nil, pulls = 0 }
+function T.arUnstick()
+  if LP:GetAttribute("AutoRollOn") ~= true or T.tr.active then T.unstick.padSince, T.unstick.pausedSince = nil, nil return false end
+  local SAB = G.SAB
+  local U = T.unstick
+  local pn = padName()
+  if pn ~= U.pad then U.pad, U.padSince = pn, os.clock() end
+  if LP:GetAttribute("AutoRollPaused") then U.pausedSince = U.pausedSince or os.clock() else U.pausedSince = nil end
+  local wanted = pn and (isLimited(pn) or (SAB.IX.want and SAB.IX.want(key(pn))) or SAB.CFG.Targets[key(pn)])
+  if wanted then return false end
+  local stale = pn and U.padSince and os.clock() - U.padSince >= 20
+  local stopped = U.pausedSince and os.clock() - U.pausedSince >= 8
+  if not (stale or stopped) or os.clock() < U.at then return false end
+  local held = LP:GetAttribute("SquishyEquipped")
+  if held and held ~= "" then return false end
+  local lp, w = SAB.QX.lever()
+  if not (lp and w) then return false end
+  U.at = os.clock() + 15
+  SAB.S.running = false
+  standUp()
+  local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+  if hrp then hrp.CFrame = w.CFrame * CFrame.new(0, 0, -4) end
+  task.wait(0.4)
+  pcall(fireproximityprompt, lp)
+  task.wait(1)
+  SAB.S.running = true
+  U.pulls = U.pulls + 1
+  U.pad, U.padSince, U.pausedSince = nil, nil, nil
+  note(("TEAM: Auto Roll was stuck (%s) - pulled the lever"):format(stopped and "stopped" or ("pad: " .. tostring(pn))))
+  return true
+end
 local function cascadeTick()
   -- (best only: no junk is handed around for cash)
   if T.role ~= "alt" or not T.up.max or T.bestOnly then return false end
@@ -2811,6 +2878,7 @@ task.spawn(function()
       pcall(guildShop)
       pcall(guildJoin)
       pcall(freeAutoRoll)
+      pcall(T.arUnstick)
       pcall(T.housekeep)
       local okA, errA = pcall(T.adventTick)
       if not okA then note("TEAM ADVENT error: " .. tostring(errA)) end

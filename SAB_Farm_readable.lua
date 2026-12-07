@@ -1,9 +1,9 @@
--- CHURN v37 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
+-- CHURN v38 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
 -- It buys ONLY the butters ticked in the BUTTERS tab (or what Auto Index / Best butter want), and it
 -- checks what is actually in your hands before waxing anything, so a butter someone gifts you is never
 -- placed. It never spends Robux: every Robux prompt is dropped while it runs. Limited butters are waxed
 -- only on CFG.MainAccount. With team.lua (loaded by altboot.lua) several accounts work as one team.
-local VERSION = "v37"
+local VERSION = "v38"
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local function toast(msg)
@@ -30,7 +30,9 @@ local CFG = {
     MainAccount = "o_oFlame3",     -- Limited butters (Pecan Pie...) are waxed on this account only; any other
                                    -- account holds one (never waxed, never sold) for the team module to hand over
     Crates = true,                 -- master switch: open the crates ticked in the CRATES tab
-    CrateTicks = { picniccrate = true }, -- set of crate keys; anything not ticked is left alone
+    -- (v38, Dec 7: empty - the old picniccrate default kept Auto Roll stopping on Picnic Crates long after
+    -- Picnic stopped being the top rarity; BEST CRATE picks the best crate by itself)
+    CrateTicks = {}, -- set of crate keys; anything not ticked is left alone
     Rejoin = true,                 -- come back by myself after a disconnect or a restart
     AutoStart = true,              -- start farming as soon as the script loads, with no tap
     AutoRoll = false,              -- keep the game's Auto Roll pass switched on (it resets to off on join)

@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 54 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 55 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -2650,12 +2650,25 @@ local function guildShop()
   if not Cn.inClan or T.shopOff or os.clock() < T.g.shopAt then return end
   T.g.shopAt = os.clock() + 90
   local choice = shopChoice()
+  -- (v55, the user Dec 7: the alts stop buying Guild XP gifts - CHURN's GUILD XP BUYS switch (Server >
+  -- Helping, CFG.GuildXpBuy, off by default and saved per account) has to be on for any XP gift)
+  local xpOn = G.SAB and G.SAB.CFG and G.SAB.CFG.GuildXpBuy == true
+  if not xpOn then
+    local l = {}
+    for _, w in ipairs(choice) do if tostring(w):lower() ~= "xp" and not tostring(w):lower():match("^xp%d") then l[#l + 1] = w end end
+    choice = l
+  end
   if #choice == 0 then return end
   local shop = Cn.shop
   if type(shop) ~= "table" then return end
   local items = {}
   for _, it in ipairs(type(shop.daily) == "table" and shop.daily or {}) do if type(it) == "table" and it.id then items[#items + 1] = it end end
   for _, it in ipairs(type(shop.list) == "table" and shop.list or {}) do if type(it) == "table" and it.id then items[#items + 1] = it end end
+  if not xpOn then
+    local keep = {}
+    for _, it in ipairs(items) do if it.kind ~= "xp" then keep[#keep + 1] = it end end
+    items = keep
+  end
   -- guild XP first by XP per point (Big Guild XP Gift 1000/600 beats 300/200), then the rest cheapest first
   local function val(it) return it.kind == "xp" and (tonumber(it.amount) or 0) / math.max(1, tonumber(it.price) or 1) or -1 end
   table.sort(items, function(a, b)

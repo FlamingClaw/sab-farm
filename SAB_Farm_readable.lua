@@ -1,9 +1,9 @@
--- CHURN v36 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
+-- CHURN v37 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
 -- It buys ONLY the butters ticked in the BUTTERS tab (or what Auto Index / Best butter want), and it
 -- checks what is actually in your hands before waxing anything, so a butter someone gifts you is never
 -- placed. It never spends Robux: every Robux prompt is dropped while it runs. Limited butters are waxed
 -- only on CFG.MainAccount. With team.lua (loaded by altboot.lua) several accounts work as one team.
-local VERSION = "v36"
+local VERSION = "v37"
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local function toast(msg)
@@ -62,6 +62,9 @@ local CFG = {
     MemLimit = 1250,               -- MB; above it for 20 s -> rejoin this same server (0 = never)
     Help = false,                  -- step over to other players' waxes in this server and help them
     HelpGuild = false,             -- answer guildmates' "Need help with a wax" calls from here
+    -- (v37, Dec 7) the team module may spend this account's guild points on Guild XP gifts in the guild
+    -- shop (+300 / +1000 XP); off = it buys none (the user: off on every alt for now)
+    GuildXpBuy = false,
     Campfire = true,               -- sit at the event campfire (+50% cash per camper) whenever a seat is free
     Ghost = false,                 -- FULL ghost: wait inside the ground between jobs, help from inside the butter
     GhostHelps = false,            -- HELPS-only ghost: hidden helps, but you stay free to walk around between jobs
@@ -581,7 +584,7 @@ local function configText()
         L[#L + 1] = "P|-"
         for _, x in ipairs(t) do L[#L + 1] = "P|" .. x end
     end
-    for _, k in ipairs({ "Collect", "SellJunk", "Crates", "Rejoin", "AutoStart", "AutoRoll", "PetBuy", "PetWish", "Teams", "Lite", "HideHud", "NoRender", "AutoFuse", "AutoBuild", "Help", "HelpGuild", "Campfire", "Ghost", "GhostHelps", "Quests", "HideBases", "HideMine", "AutoIndex", "BestCrate", "Shower", "Calm", "SnapGlaze" }) do
+    for _, k in ipairs({ "Collect", "SellJunk", "Crates", "Rejoin", "AutoStart", "AutoRoll", "PetBuy", "PetWish", "Teams", "Lite", "HideHud", "NoRender", "AutoFuse", "AutoBuild", "Help", "HelpGuild", "GuildXpBuy", "Campfire", "Ghost", "GhostHelps", "Quests", "HideBases", "HideMine", "AutoIndex", "BestCrate", "Shower", "Calm", "SnapGlaze" }) do
         L[#L + 1] = "B|" .. k .. "|" .. (CFG[k] and "1" or "0")
     end
     -- your Auto Roll choices as the game holds them right now (if any), else what we had
@@ -5209,6 +5212,7 @@ do
     local hp = U.card(P, "Helping")
     U.helpT = U.switch(hp, "HELP WAXES: OFF", "Help waxes", "other players' waxes in this server")
     U.helpGT = U.switch(hp, "GUILD CALLS: OFF", "Guild calls", "answer guildmates' \"need help\" calls")
+    U.gxpT = U.switch(hp, "GUILD XP BUYS: OFF", "Guild XP buys", "spend guild points on Guild XP gifts (shop)")
     U.srvHelp = U.line(hp, C.info)
     local cp = U.card(P, "Campfire")
     U.campT = U.switch(cp, "CAMPFIRE: OFF", "Sit at the campfire", "+50% cash for each camper")
@@ -5743,6 +5747,7 @@ local function applyLoaded()
     setToggle(U.crateT, CFG.Crates, "OPEN CRATES: ON", "OPEN CRATES: OFF")
     setToggle(U.helpT, CFG.Help, "HELP WAXES: ON", "HELP WAXES: OFF")
     setToggle(U.helpGT, CFG.HelpGuild, "GUILD CALLS: ON", "GUILD CALLS: OFF")
+    setToggle(U.gxpT, CFG.GuildXpBuy, "GUILD XP BUYS: ON", "GUILD XP BUYS: OFF")
     setToggle(U.campT, CFG.Campfire, "CAMPFIRE: ON", "CAMPFIRE: OFF")
     PF.paintGhost()
     IX.paint()
@@ -5813,6 +5818,10 @@ end)
 click(U.helpGT, function()
     CFG.HelpGuild = not CFG.HelpGuild
     setToggle(U.helpGT, CFG.HelpGuild, "GUILD CALLS: ON", "GUILD CALLS: OFF")
+end)
+click(U.gxpT, function()
+    CFG.GuildXpBuy = not CFG.GuildXpBuy
+    setToggle(U.gxpT, CFG.GuildXpBuy, "GUILD XP BUYS: ON", "GUILD XP BUYS: OFF")
 end)
 click(U.questT, function()
     CFG.Quests = not CFG.Quests
@@ -6211,6 +6220,7 @@ setToggle(U.sellT, CFG.SellJunk, "SELL THEM: ON", "SELL THEM: OFF")
 setToggle(U.crateT, CFG.Crates, "OPEN CRATES: ON", "OPEN CRATES: OFF")
 setToggle(U.helpT, CFG.Help, "HELP WAXES: ON", "HELP WAXES: OFF")
 setToggle(U.helpGT, CFG.HelpGuild, "GUILD CALLS: ON", "GUILD CALLS: OFF")
+setToggle(U.gxpT, CFG.GuildXpBuy, "GUILD XP BUYS: ON", "GUILD XP BUYS: OFF")
 setToggle(U.campT, CFG.Campfire, "CAMPFIRE: ON", "CAMPFIRE: OFF")
 PF.paintGhost()
 IX.paint()

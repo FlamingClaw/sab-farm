@@ -498,7 +498,23 @@ local function altTick()
   if full then
     for _, s in ipairs(T.peers()) do if s.fresh and s.role == "main" and tostring(s.pause) == "true" then mainPaused = true end end
   end
-  T.dropBest = full and mainPaused
+  -- (v57, Dec 8: the same once EVERY account, the main too, is full of the best - nobody will ever take
+  -- the one an alt rolls, and holding it stopped the alt's Derby lever pulls for good. A stack raise
+  -- (fcap up) makes them wanted again by itself.)
+  local nobody = false
+  if full and not mainPaused then
+    local sawMain = false
+    nobody = true
+    for _, s in ipairs(T.peers()) do
+      if s.fresh and (s.role == "main" or s.role == "alt") then
+        if s.role == "main" then sawMain = true end
+        local f = tonumber(s.fill)
+        if not f or f < (tonumber(s.fcap) or 150) then nobody = false end
+      end
+    end
+    if not sawMain then nobody = false end
+  end
+  T.dropBest = full and (mainPaused or nobody)
   local giftWaiting = isGood(held)
   -- targets: always keep good butters; everything else only while a quest needs waxing/buying
   -- gifts from the main: Sushi is always waxed; another good butter only while this account still

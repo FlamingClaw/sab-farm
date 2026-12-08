@@ -2396,16 +2396,16 @@ T.self = { at = 0, pulls = 0 }
 -- selfRoll) starts it again - "Back" does not.
 -- (v57, the user Dec 7: "be sure the script has the fastest/bestest possible means of earning [Derby]
 -- points on each and every account") Derby points a play (GuildWeekly.derby.points): pull 1, stack 3,
--- rare 4, help 6, giveTo 6. Measured live Dec 7: the alts' FREE Auto Roll lands a roll every ~7 s
--- (8 a minute: the butter waits ~5 s on the pad), the main's paid one every ~1.4 s (44 a minute), and
--- pulling the lever by hand on an alt every time it is ready: 27 points in 40 s (~40 a minute) - five
--- times the free Auto Roll. Gifts count only once per giver and receiver (a second gift to the same
+-- rare 4, help 6, giveTo 6. Measured live Dec 7-8: the alts' FREE Auto Roll lands a roll every ~7 s
+-- (8 a minute: the butter waits ~5 s on the pad), the main's paid one every ~1.4 s (44 a minute). By
+-- hand the lever is ready again ~2.4 s after a pull: ~21 rolls a minute in CHURN's loop, 2.6 times
+-- the free Auto Roll. Gifts count only once per giver and receiver (a second gift to the same
 -- player gave 0, tried live), stacks are full (no stack/rare points), helps already run first.
 -- So on every alt in a guild: the free Auto Roll off, and CHURN pulls the lever whenever it has
 -- nothing else to do (helps, the money collector, buying a butter it wants, placing, selling come
 -- first: CHURN's own step order + T.derbyDue). The campfire is skipped meanwhile (sitting holds the
 -- account away from its lever; its +50% cash is only for the campers, the alts). The main keeps its
--- paid Auto Roll (as fast). Off: getgenv().SAB_TEAM_DERBYPULL = false or SAB/team/derbypull_off.txt.
+-- paid Auto Roll (faster still). Off: getgenv().SAB_TEAM_DERBYPULL = false or SAB/team/derbypull_off.txt.
 T.dp = { at = 0, nextAt = 0, pulls = 0, off = false, offAt = 0, asked = 0 }
 function T.derbyPullOn()
   if not T.alive or G.SAB_TEAM ~= T or T.role ~= "alt" or G.SAB_TEAM_DERBYPULL == false then return false end
@@ -2438,7 +2438,7 @@ function T.derbyPull()
   local QX = SAB.QX
   local p, w = QX.lever()
   if not (p and w and w:IsA("BasePart")) then T.dp.nextAt = os.clock() + 60 return end
-  if not p.Enabled then T.dp.nextAt = os.clock() + 0.25 return end -- the last roll is still landing
+  if not p.Enabled then T.dp.nextAt = os.clock() + 0.1 return end -- the last roll is still landing (~2.4 s)
   local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
   if not hrp then return end
   if seated() then standUp() task.wait(0.3) end
@@ -2450,14 +2450,14 @@ function T.derbyPull()
   QX.asked = nil
   pcall(fireproximityprompt, p)
   T.dp.pulls = T.dp.pulls + 1
-  task.wait(0.5)
+  task.wait(0.3)
   if QX.asked then -- the game asks before rolling a butter away (RollConfirmAsk): leave it to CHURN
     T.dp.asked = T.dp.asked + 1
     T.dp.nextAt = os.clock() + 120
     note(("TEAM DERBY: the game asks before rolling away %s - no lever pulls for 2 min"):format(tostring(QX.asked)))
     return
   end
-  T.dp.nextAt = os.clock() + 0.2
+  T.dp.nextAt = os.clock() + 0.1
 end
 -- the hooks into CHURN (its step() looks QX.pullDue / QX.pull / CF.due up on every call). The
 -- originals are kept on the tables, so a reloaded team.lua wraps them and not the last wrapper.
@@ -2513,7 +2513,7 @@ local function freeAutoRoll()
       pcall(function() r:FireServer("Toggle", false) end)
       task.wait(1.5)
       G.SAB.S.running = true
-      note("TEAM DERBY: the free Auto Roll " .. (LP:GetAttribute("AutoRollOn") ~= true and "switched off - pulling the lever by hand (5x the rolls)" or "did not switch off"))
+      note("TEAM DERBY: the free Auto Roll " .. (LP:GetAttribute("AutoRollOn") ~= true and "switched off - pulling the lever by hand (2.6x the rolls)" or "did not switch off"))
     end
     return true
   end

@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 56 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 57 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -415,6 +415,10 @@ local function clanState()
   Cn.shop = d.shop
   Cn.id, Cn.raw = clan and clan.id and tostring(clan.id) or "", clan and tostring(clan.name or "") or ""
   Cn.invites = type(d.invites) == "table" and d.invites or {}
+  -- (v57) this week's Guild Derby: when it ends and this account's own points
+  local dd = type(d.gw) == "table" and type(d.gw.derby) == "table" and d.gw.derby or nil
+  Cn.derbyEnds = dd and tonumber(dd.endsAt) or Cn.derbyEnds
+  Cn.derbyMine = dd and tonumber(dd.mine) or Cn.derbyMine
   if Cn.inClan and type(t) == "table" then
     Cn.resetsAt = tonumber(t.resetsAt) or 0
     for _, x in ipairs(t.list or {}) do
@@ -2390,6 +2394,98 @@ T.self = { at = 0, pulls = 0 }
 -- live) with the top rarity as its stop ("Stop", rarity - the free one has no butter choices), so it
 -- rolls by itself at the campfire. It pauses on a crate or a top-rarity butter; one lever pull (in
 -- selfRoll) starts it again - "Back" does not.
+-- (v57, the user Dec 7: "be sure the script has the fastest/bestest possible means of earning [Derby]
+-- points on each and every account") Derby points a play (GuildWeekly.derby.points): pull 1, stack 3,
+-- rare 4, help 6, giveTo 6. Measured live Dec 7: the alts' FREE Auto Roll lands a roll every ~7 s
+-- (8 a minute: the butter waits ~5 s on the pad), the main's paid one every ~1.4 s (44 a minute), and
+-- pulling the lever by hand on an alt every time it is ready: 27 points in 40 s (~40 a minute) - five
+-- times the free Auto Roll. Gifts count only once per giver and receiver (a second gift to the same
+-- player gave 0, tried live), stacks are full (no stack/rare points), helps already run first.
+-- So on every alt in a guild: the free Auto Roll off, and CHURN pulls the lever whenever it has
+-- nothing else to do (helps, the money collector, buying a butter it wants, placing, selling come
+-- first: CHURN's own step order + T.derbyDue). The campfire is skipped meanwhile (sitting holds the
+-- account away from its lever; its +50% cash is only for the campers, the alts). The main keeps its
+-- paid Auto Roll (as fast). Off: getgenv().SAB_TEAM_DERBYPULL = false or SAB/team/derbypull_off.txt.
+T.dp = { at = 0, nextAt = 0, pulls = 0, off = false, offAt = 0, asked = 0 }
+function T.derbyPullOn()
+  if not T.alive or G.SAB_TEAM ~= T or T.role ~= "alt" or G.SAB_TEAM_DERBYPULL == false then return false end
+  if os.clock() >= T.dp.offAt then
+    T.dp.offAt = os.clock() + 60
+    local ok, f = pcall(isfile, DIR .. "/derbypull_off.txt")
+    T.dp.off = ok and f == true
+  end
+  if T.dp.off or not T.clan.inClan then return false end
+  -- (outside a running Derby the faster rolls still bring more finds: kept on while in a guild)
+  return true
+end
+-- CHURN asks this (through QX.pullDue) when it has nothing of its own to do
+function T.derbyDue()
+  if not T.derbyPullOn() or os.clock() < T.dp.nextAt or T.tr.active then return false end
+  local SAB = G.SAB
+  local S, C = SAB.S, SAB.CFG
+  if not S.running then return false end
+  local held = LP:GetAttribute("SquishyEquipped")
+  if held and held ~= "" then return false end
+  local tk = (type(tick) == "function") and tick or os.clock
+  -- a wax to help (6 points) or money to collect: CHURN's own branches further down get the turn
+  if C.Help and SAB.HX and tk() >= (SAB.HX.nextAt or 0) then return false end
+  if C.Collect and tk() - (S.lastCollect or 0) >= (tonumber(C.Every) or 60) then return false end
+  if LP:GetAttribute("AutoRollOn") == true then return false end -- (switched off first: freeAutoRoll)
+  return true
+end
+function T.derbyPull()
+  local SAB = G.SAB
+  local QX = SAB.QX
+  local p, w = QX.lever()
+  if not (p and w and w:IsA("BasePart")) then T.dp.nextAt = os.clock() + 60 return end
+  if not p.Enabled then T.dp.nextAt = os.clock() + 0.25 return end -- the last roll is still landing
+  local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+  if not hrp then return end
+  if seated() then standUp() task.wait(0.3) end
+  local okD, near = pcall(function() return (hrp.Position - w.Position).Magnitude <= math.max(4, (p.MaxActivationDistance or 10) - 3) end)
+  if not (okD and near) then
+    hrp.CFrame = w.CFrame * CFrame.new(0, 0, -4)
+    task.wait(0.2)
+  end
+  QX.asked = nil
+  pcall(fireproximityprompt, p)
+  T.dp.pulls = T.dp.pulls + 1
+  task.wait(0.5)
+  if QX.asked then -- the game asks before rolling a butter away (RollConfirmAsk): leave it to CHURN
+    T.dp.asked = T.dp.asked + 1
+    T.dp.nextAt = os.clock() + 120
+    note(("TEAM DERBY: the game asks before rolling away %s - no lever pulls for 2 min"):format(tostring(QX.asked)))
+    return
+  end
+  T.dp.nextAt = os.clock() + 0.2
+end
+-- the hooks into CHURN (its step() looks QX.pullDue / QX.pull / CF.due up on every call). The
+-- originals are kept on the tables, so a reloaded team.lua wraps them and not the last wrapper.
+function T.derbyHooks()
+  local SAB = G.SAB
+  if not (SAB and SAB.QX and SAB.CF) or SAB.QX._dpT == T then return end
+  local QX, CF, C = SAB.QX, SAB.CF, SAB.CFG
+  QX._origPullDue = QX._origPullDue or QX.pullDue
+  QX._origPull = QX._origPull or QX.pull
+  CF._origDue = CF._origDue or CF.due
+  local oPD, oP, oCF = QX._origPullDue, QX._origPull, CF._origDue
+  QX.pullDue = function(...)
+    if oPD(...) then return true end
+    local ok, v = pcall(T.derbyDue)
+    return ok and v == true
+  end
+  QX.pull = function(...)
+    if C.Quests and (QX.pullLeft or 0) > 0 then return oP(...) end -- a lever quest: CHURN's own
+    if not T.derbyPullOn() then return end
+    local ok, e = pcall(T.derbyPull)
+    if not ok then note("TEAM DERBY pull error: " .. tostring(e)) T.dp.nextAt = os.clock() + 10 end
+  end
+  CF.due = function(...)
+    if T.derbyPullOn() then CF.msg = "campfire skipped: pulling the lever for Derby points" return false end
+    return oCF(...)
+  end
+  QX._dpT = T
+end
 T.ar = { at = 0, stopAt = 0, pausedSince = nil }
 local function freeAutoRoll()
   if T.role ~= "alt" or LP:GetAttribute("AutoRoll") == true or LP:GetAttribute("AutoRollFree") ~= true then return false end
@@ -2400,6 +2496,26 @@ local function freeAutoRoll()
   if top and LP:GetAttribute("AutoRollStop") ~= top and os.clock() >= T.ar.stopAt then
     T.ar.stopAt = os.clock() + 30
     pcall(function() r:FireServer("Stop", top) end)
+  end
+  -- (v57) Derby lever pulls instead: the free Auto Roll off (at the lever, like switching it on)
+  local wantOn = not T.derbyPullOn()
+  if not wantOn then
+    if LP:GetAttribute("AutoRollOn") == true and os.clock() >= T.ar.at and not T.tr.active then
+      T.ar.at = os.clock() + 30
+      local held = LP:GetAttribute("SquishyEquipped")
+      local lp, w = G.SAB.QX.lever()
+      if (held and held ~= "") or not (lp and w) then return true end
+      G.SAB.S.running = false
+      standUp()
+      local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+      if hrp then hrp.CFrame = w.CFrame * CFrame.new(0, 0, -4) end
+      task.wait(1)
+      pcall(function() r:FireServer("Toggle", false) end)
+      task.wait(1.5)
+      G.SAB.S.running = true
+      note("TEAM DERBY: the free Auto Roll " .. (LP:GetAttribute("AutoRollOn") ~= true and "switched off - pulling the lever by hand (5x the rolls)" or "did not switch off"))
+    end
+    return true
   end
   if LP:GetAttribute("AutoRollOn") ~= true and os.clock() >= T.ar.at then
     T.ar.at = os.clock() + 60
@@ -2424,6 +2540,7 @@ local function selfRoll()
   -- a maxed alt with stations to spare rolls its own lever; CHURN (UPGRADES) buys and waxes what
   -- beats the weakest butter in its stack. 6 stations stay free for the main's Sushis.
   if T.role ~= "alt" or not T.up.max or os.clock() < T.self.at then return false end
+  if T.derbyPullOn() then return false end -- (v57) CHURN pulls the lever itself (T.derbyPull)
   -- (v50) with the free Auto Roll on, the lever only for a butter it stopped on that nobody wants
   if LP:GetAttribute("AutoRollOn") == true then
     if not LP:GetAttribute("AutoRollPaused") then T.ar.pausedSince = nil return false end
@@ -2461,17 +2578,22 @@ T.selfRoll = selfRoll
 -- starts Auto Roll again). Never over a butter this account wants (CHURN buys it), with full hands,
 -- during a pet trade, or more often than every 15 s.
 T.unstick = { at = 0, pad = nil, padSince = nil, pausedSince = nil, pulls = 0 }
+-- (v57) also with the Derby lever pulls (Auto Roll off), and a butter it wants but has not bought in
+-- 60 s (cash short, every station busy, nobody to pass the best butter to - CHURN leaves those on the
+-- pad and the pulls wait behind it) is rolled on too: nothing may hold the lever for good. A Limited
+-- never: it waits for its own handling.
 function T.arUnstick()
-  if LP:GetAttribute("AutoRollOn") ~= true or T.tr.active then T.unstick.padSince, T.unstick.pausedSince = nil, nil return false end
+  local arOn = LP:GetAttribute("AutoRollOn") == true
+  if (not arOn and not T.derbyPullOn()) or T.tr.active then T.unstick.padSince, T.unstick.pausedSince = nil, nil return false end
   local SAB = G.SAB
   local U = T.unstick
   local pn = padName()
   if pn ~= U.pad then U.pad, U.padSince = pn, os.clock() end
-  if LP:GetAttribute("AutoRollPaused") then U.pausedSince = U.pausedSince or os.clock() else U.pausedSince = nil end
-  local wanted = pn and (isLimited(pn) or (SAB.IX.want and SAB.IX.want(key(pn))) or SAB.CFG.Targets[key(pn)])
-  if wanted then return false end
-  local stale = pn and U.padSince and os.clock() - U.padSince >= 20
-  local stopped = U.pausedSince and os.clock() - U.pausedSince >= 8
+  if arOn and LP:GetAttribute("AutoRollPaused") then U.pausedSince = U.pausedSince or os.clock() else U.pausedSince = nil end
+  if pn and isLimited(pn) then return false end
+  local wanted = pn and ((SAB.IX.want and SAB.IX.want(key(pn))) or SAB.CFG.Targets[key(pn)])
+  local stale = pn and U.padSince and os.clock() - U.padSince >= (wanted and 60 or 20)
+  local stopped = not wanted and U.pausedSince and os.clock() - U.pausedSince >= 8
   if not (stale or stopped) or os.clock() < U.at then return false end
   local held = LP:GetAttribute("SquishyEquipped")
   if held and held ~= "" then return false end
@@ -2488,7 +2610,7 @@ function T.arUnstick()
   SAB.S.running = true
   U.pulls = U.pulls + 1
   U.pad, U.padSince, U.pausedSince = nil, nil, nil
-  note(("TEAM: Auto Roll was stuck (%s) - pulled the lever"):format(stopped and "stopped" or ("pad: " .. tostring(pn))))
+  note(("TEAM: %s was stuck (%s) - pulled the lever"):format(arOn and "Auto Roll" or "the pad", stopped and "stopped" or ("pad: " .. tostring(pn) .. (wanted and ", not bought in 60 s" or ""))))
   return true
 end
 local function cascadeTick()
@@ -2877,6 +2999,8 @@ task.spawn(function()
       local ok, err = pcall(T.role == "main" and mainTick or altTick)
       pcall(guildShop)
       pcall(guildJoin)
+      pcall(T.derbyHooks)
+      if T.derbyPullOn() and SAB.CF and SAB.CF.seat and SAB.CF.seat() then pcall(standUp) end
       pcall(freeAutoRoll)
       pcall(T.arUnstick)
       pcall(T.housekeep)

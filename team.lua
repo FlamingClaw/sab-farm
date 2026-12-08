@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 57 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 58 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1253,12 +1253,24 @@ local function planList()
   return t
 end
 T.planList = planList
+-- (v58, the user Dec 8: "give the alts huge whale + some luck or whatever makes most sense") every alt
+-- keeps this many Huges of these from the main's stock (21 Huge Star Whales on Dec 8): one Huge Star
+-- Whale is +50% roll speed by itself (0.35 x 1.75, at the Huge cap 0.5) - Derby lever pulls.
+-- getgenv().SAB_TEAM_ALTGIVE overrides ({} = none).
+T.ALTGIVE = G.SAB_TEAM_ALTGIVE or { StarWhale = 1 }
 local function goalText() -- this account's plan as pet:regular/Big/Huge counts (read by the main)
   local S0 = SABx()
-  local out = {}
+  local out, seen = {}, {}
   for _, n in ipairs(planList()) do
     local g = S0.FU.goal(n)
-    if g then out[#out + 1] = ("%s:%d/%d/%d"):format(n, g[""] or 0, g.Big or 0, g.Huge or 0) end
+    if g then
+      local h = g.Huge or 0
+      if T.role == "alt" and T.ALTGIVE[n] then h = math.max(h, tonumber(T.ALTGIVE[n]) or 0) seen[n] = true end
+      out[#out + 1] = ("%s:%d/%d/%d"):format(n, g[""] or 0, g.Big or 0, h)
+    end
+  end
+  if T.role == "alt" then
+    for n, c in pairs(T.ALTGIVE) do if not seen[n] then out[#out + 1] = ("%s:0/0/%d"):format(n, tonumber(c) or 0) end end
   end
   return table.concat(out, ";")
 end
@@ -1759,7 +1771,8 @@ local function designate(mainInv, owed)
   local myGoal = mainGoal()
   for name, sh in pairs(e.short) do
     local en = mainInv[name]
-    if en and not T.MAINALL[name] then -- (a Star Whale stays on the main)
+    -- (a Star Whale stays on the main - but for the ALTGIVE ones each alt keeps, v58)
+    if en and (not T.MAINALL[name] or T.ALTGIVE[name]) then
       local g = myGoal[name] or ZERO
       local hGiven = 0
       local hNeed = 0
@@ -1776,6 +1789,7 @@ local function designate(mainInv, owed)
         local list = {}
         for who, x in pairs(sh) do
           local n = v == "Huge" and x.H or x.B
+          if T.MAINALL[name] then n = v == "Huge" and math.min(n, tonumber(T.ALTGIVE[name]) or 0) or 0 end
           if who ~= T.me and room[who] and n > 0 then list[#list + 1] = { who = who, n = n } end
         end
         table.sort(list, function(a, b) if a.n ~= b.n then return a.n > b.n end return (score[a.who] or 0) < (score[b.who] or 0) end)
@@ -2500,7 +2514,43 @@ function T.derbyHooks()
     if T.derbyPullOn() then CF.msg = "campfire skipped: pulling the lever for Derby points" return false end
     return oCF(...)
   end
+  -- (v58) the pets a full alt wears between placements: roll speed first (Derby pulls), then income,
+  -- a little luck (the user: "huge whale + some luck or whatever makes most sense"). A full alt has
+  -- nothing left to wax, so its luck / wax-speed team bought it nothing. Only for choosing what it
+  -- wears (FU.plan) - CHURN's plan of pets to own (FU.dream) keeps its own scoring.
+  local FU = SAB.FU
+  if FU and FU.score then
+    FU._origScore = FU._origScore or FU.score
+    local oS = FU._origScore
+    FU.score = function(role, list, ...)
+      if (role == "farm" or role == "full") and not FU.dreaming and T.derbyTeamOn() then
+        local ok, v = pcall(T.derbyScore, FU, list)
+        if ok and v then return v end
+      end
+      return oS(role, list, ...)
+    end
+    FU.rsCache, FU.rsN, FU.lastBuild = {}, 0, 0 -- (the teams are looked at again now)
+  end
   QX._dpT = T
+end
+function T.derbyTeamOn() return T.full == true and T.derbyPullOn() end
+function T.derbyScore(FU, list)
+  local c, hc, cosmic = FU.caps(), FU.hcaps(), FU.cosmic()
+  local s, soc, hk, cos = FU.stats(list)
+  local function lim(k) return (hk[k] and hc[k]) or c[k] or math.huge end
+  local function cap(k) -- (CHURN's FU.score cap: up to the limit, a Huge's if one is worn, + the Cosmic share)
+    local tot, l = s[k] or 0, lim(k)
+    local v = math.min(tot, l)
+    if cos[k] and tot > l then
+      local room = 0
+      for n, x in pairs(cos[k]) do room = room + math.min(x, cosmic[n] or 0) end
+      v = v + math.min(tot - l, room)
+    end
+    return v
+  end
+  local money = (1 + cap("income")) * (1 + (soc.socialIncome or 0)) * (1 + math.min(s.cashGift or 0, lim("cashGiftPerMinute")) / 60)
+  local rolls = (1 + cap("luck") + (s.luckyPull or 0) + (soc.socialLuck or 0)) * (1 + cap("newFind"))
+  return math.log(1 + cap("rollSpeed")) + 0.5 * math.log(money) + 0.05 * math.log(rolls)
 end
 T.ar = { at = 0, stopAt = 0, pausedSince = nil }
 local function freeAutoRoll()

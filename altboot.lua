@@ -23,7 +23,9 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 -- their own place, 97201694246494, in the same game - universe 10638886777 - so the game is checked, not
 -- only the main place.)
 local SAB_PLACES = { [80959592833753] = true, [97201694246494] = true }
-if not SAB_PLACES[game.PlaceId] and game.GameId ~= 10638886777 then return end
+print("SAB altboot: place " .. tostring(game.PlaceId) .. ", game " .. tostring(game.GameId))
+if not SAB_PLACES[game.PlaceId] and game.GameId ~= 10638886777 then print("SAB altboot: not Stack A Butter Squishy - stopped") return end
+print("SAB altboot: loading the bridge and CHURN")
 local G = getgenv()
 local LP = game:GetService("Players").LocalPlayer
 if not (G.SAB_BRIDGE and G.SAB_BRIDGE.alive) then

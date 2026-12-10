@@ -197,6 +197,10 @@ local function writeMe()
     "petScore=" .. tostring(T.petScore and T.petScore() or 0),
     "slots=" .. tostring(G.SAB and G.SAB.FU and G.SAB.FU.slots() or 3),
     "trading=" .. tostring(T.tr and T.tr.active == true),
+    -- (v59, the Link tab's team card)
+    "inc=" .. tostring(LP:GetAttribute("IncomePerSecond") or 0),
+    "dpts=" .. tostring(T.clan.derbyMine or ""),
+    "glaze=" .. tostring(T.glazeHere == true),
   }
   pcall(writefile, DIR .. "/" .. T.me .. ".txt", table.concat(L, "\n"))
 end
@@ -209,7 +213,8 @@ function T.peers()
     -- (the folder also holds trade orders and the owed list: only account names count)
     if name and name ~= T.me and not name:find("^trade_") and not name:find("^given_") and name ~= "owed" then
       local okr, body = pcall(readfile, DIR .. "/" .. name .. ".txt")
-      if okr and type(body) == "string" then
+      -- (v59: only account status files - econ.txt, markers and the like were listed as OFFLINE accounts)
+      if okr and type(body) == "string" and body:find("^t=%d+") and body:find("\nrole=%a") then
         local s = { name = name }
         for k, v in body:gmatch("(%w+)=([^\n]*)") do s[k] = tonumber(v) or v end
         s.fresh = type(s.t) == "number" and os.time() - s.t < 45 and s.job == game.JobId
@@ -428,6 +433,9 @@ local function clanState()
   local dd = type(d.gw) == "table" and type(d.gw.derby) == "table" and d.gw.derby or nil
   Cn.derbyEnds = dd and tonumber(dd.endsAt) or Cn.derbyEnds
   Cn.derbyMine = dd and tonumber(dd.mine) or Cn.derbyMine
+  -- (v59) the guild's butter asks ({ nextAt, points, rows = { id, u, n, b, here, mine, left } })
+  Cn.asks = type(d.asks) == "table" and d.asks or Cn.asks
+  Cn.gpoints = tonumber(d.points) or Cn.gpoints
   if Cn.inClan and type(t) == "table" then
     Cn.resetsAt = tonumber(t.resetsAt) or 0
     for _, x in ipairs(t.list or {}) do
@@ -1286,6 +1294,18 @@ T.planList = planList
 -- Whale is +50% roll speed by itself (0.35 x 1.75, at the Huge cap 0.5) - Derby lever pulls.
 -- getgenv().SAB_TEAM_ALTGIVE overrides ({} = none).
 T.ALTGIVE = G.SAB_TEAM_ALTGIVE or { StarWhale = 1 }
+-- (v59, the user Dec 10: "make sure the script buys [the Nebula Seahorse] and ... has at least one huge on
+-- each account and then on one of the alts ... 7 in total ... there shouldn't be any more huge of those
+-- on any account") Exact Huge counts per account (default = every account): bought, wished and fused
+-- up to these and no further - not the open-ended Exotic / Cosmic flow. trashgame6o9 holds the 7 (the
+-- alt with the most free pet room, 15/70 on Dec 10). getgenv().SAB_TEAM_PETGOALS overrides.
+T.PETGOALS = G.SAB_TEAM_PETGOALS or { NebulaSeahorse = { default = 1, trashgame6o9 = 7 } }
+local function petGoalFor(n, who)
+  local g = T.PETGOALS[n]
+  if not g then return nil end
+  return tonumber(g[who]) or tonumber(g.default) or 0
+end
+T.petGoalFor = petGoalFor
 local function goalText() -- this account's plan as pet:regular/Big/Huge counts (read by the main)
   local S0 = SABx()
   local out, seen = {}, {}
@@ -1294,12 +1314,14 @@ local function goalText() -- this account's plan as pet:regular/Big/Huge counts 
     if g then
       local h = g.Huge or 0
       if T.role == "alt" and T.ALTGIVE[n] then h = math.max(h, tonumber(T.ALTGIVE[n]) or 0) seen[n] = true end
+      if T.PETGOALS[n] then h = petGoalFor(n, T.me) seen[n] = true end
       out[#out + 1] = ("%s:%d/%d/%d"):format(n, g[""] or 0, g.Big or 0, h)
     end
   end
   if T.role == "alt" then
     for n, c in pairs(T.ALTGIVE) do if not seen[n] then out[#out + 1] = ("%s:0/0/%d"):format(n, tonumber(c) or 0) end end
   end
+  for n in pairs(T.PETGOALS) do if not seen[n] then out[#out + 1] = ("%s:0/0/%d"):format(n, petGoalFor(n, T.me)) end end
   return table.concat(out, ";")
 end
 T.goalText = goalText
@@ -1365,6 +1387,7 @@ local function mainGoal()
     g[n] = g[n] or { [""] = 0, Big = 0, Huge = 0 }
     g[n].Huge = math.max(g[n].Huge or 0, tonumber(c) or 0)
   end
+  -- (v59) goalText already holds the PETGOALS count for the main (exact, not "at least")
   return g
 end
 T.mainGoal = mainGoal
@@ -1538,7 +1561,7 @@ local function econCompute()
   e.exoRoom = exoRoom
   for n in pairs(names) do
     if I and I.Pets and I.Pets[n] then
-      local high = isHigh(n)
+      local high = isHigh(n) and not T.PETGOALS[n] -- (v59: PETGOALS pets go only as far as the goals)
       local needU, short = 0, {}
       for _, a in ipairs(acc) do
         local g = a.goal[n] or ZERO
@@ -1726,7 +1749,7 @@ local function mainFuse()
     return false
   end
   for name, en in pairs(inv) do
-    local high = isHigh(name)
+    local high = isHigh(name) and not T.PETGOALS[name] -- (v59: fused only for the goals)
     local sh = e.short[name] or {}
     local hShort, bShort = 0, 0
     for _, x in pairs(sh) do hShort, bShort = hShort + x.H, bShort + x.B end
@@ -1844,7 +1867,7 @@ local function designate(mainInv, owed)
   for who in pairs(room) do order[#order + 1] = who end
   table.sort(order, function(a, b) if prio(a) ~= prio(b) then return prio(a) < prio(b) end return a < b end)
   local names = {}
-  for name in pairs(mainInv) do if isHigh(name) and not T.MAINALL[name] then names[#names + 1] = name end end
+  for name in pairs(mainInv) do if isHigh(name) and not T.MAINALL[name] and not T.PETGOALS[name] then names[#names + 1] = name end end
   table.sort(names)
   for _, name in ipairs(names) do
     local en = mainInv[name]
@@ -2363,12 +2386,14 @@ local function buildUI()
   T.ui.root = me
   T.ui.mode = U.line(me, C.accent)
   T.ui.stats = U.line(me, C.good)
-  T.ui.pass = U.line(me, C.info)
+  T.ui.derby = U.line(me, C.info)
   T.ui.guild = U.line(me, C.info)
+  T.ui.extra = U.line(me, C.dim)
+  T.ui.pass = U.line(me, C.info) -- (only while an event pass runs)
   if T.role == "main" then
     local r = U.row(me, 26)
     T.ui.feedB = U.button(r, "", C.panel2, 10, UDim2.new(0, 0, 0, 0), UDim2.new(1, 0, 1, 0))
-    U.click(T.ui.feedB, function() T.feed.on = not T.feed.on note("TEAM: Sushi feeder " .. (T.feed.on and "on" or "off")) end)
+    U.click(T.ui.feedB, function() T.feed.on = not T.feed.on note("TEAM: best-butter feeder " .. (T.feed.on and "on" or "off")) end)
   end
   local all = U.card(U.alt, "Accounts in this server", "from SAB/team")
   all:SetAttribute("SABTeam", true)
@@ -2378,7 +2403,7 @@ local function buildUI()
     l.Parent.Visible = false
     T.ui.rows[i] = { l = l, d = d }
   end
-  local ps = U.card(U.alt, "Thanksgiving pass", "rank 20 = Pecan Pie Butter")
+  local ps = U.card(U.alt, "Team totals", "income / stack / Derby / guild points")
   ps:SetAttribute("SABTeam", true)
   T.ui.passRows = {}
   for i = 1, 8 do
@@ -2394,25 +2419,43 @@ local function buildUI()
   U.altShown = function() pcall(T.paint) end
   return true
 end
+local SUFX = { "", "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc" }
+local function fmtNum(v) -- 1.03e24 -> 1.03Sp (the game's suffixes)
+  v = tonumber(v)
+  if not v then return "?" end
+  local i = 1
+  while math.abs(v) >= 1000 and i < #SUFX do v, i = v / 1000, i + 1 end
+  return ((i == 1) and ("%d"):format(math.floor(v + 0.5)) or ("%.3g"):format(v)) .. SUFX[i]
+end
+T.fmtNum = fmtNum
 function T.paint()
   if not buildUI() then return end
   local SAB = G.SAB
   local U, C = SAB.U, SAB.U.C
   local P = T.pass
   U.put(T.ui.mode, "doing: " .. tostring(T.mode or "starting"))
-  U.put(T.ui.stats, ("gifts given %d | Limited to main %d | rank rewards %d | upgrades %d (%s) | boost +%s%%"):format(
-    T.gifts, T.toMain or 0, T.claimed or 0, T.up.bought, T.up.msg, tostring(LP:GetAttribute("FriendBoost") or 0)))
-  U.put(T.ui.pass, ("pass: rank %s, %s points | %s"):format(tostring(P.rank or "?"), tostring(P.points or "?"), paceText(P.points, P.open)))
+  local F = T.fill or {}
+  U.put(T.ui.stats, ("income %s/s | stack %s/%s %s | gifts %d | Limited to main %d | upgrades %s"):format(
+    fmtNum(LP:GetAttribute("IncomePerSecond") or 0),
+    tostring(F.at and F.at > -1e9 and F.best or "?"), tostring(F.cap or 150), tostring(BESTNAME or ""):gsub("Butter$", ""),
+    T.gifts, T.toMain or 0, T.up.max and "all bought" or (T.up.bought .. " (" .. tostring(T.up.msg) .. ")")))
   local Cn = T.clan
+  U.put(T.ui.derby, ("Derby: %s points this week | lever pulls %d%s | roll speed +%d%%"):format(tostring(Cn.derbyMine or "?"),
+    T.dp.pulls, T.derbyPullOn() and " (by hand)" or "", math.floor((tonumber(LP:GetAttribute("PetRollSpeed")) or 0) * 100 + 0.5)))
   if Cn.inClan then
-    U.put(T.ui.guild, ("guild %s: quests %d/%d, %d pts%s%s%s"):format(Cn.name, Cn.done, Cn.n, Cn.points,
-      T.g.gives > 0 and (" | passed on " .. T.g.gives) or "", T.g.bought > 0 and (" | shop " .. T.g.bought) or "",
-      Cn.open > 0 and (" | open: " .. table.concat(Cn.texts, "; ")) or " | all done today"))
+    U.put(T.ui.guild, ("guild %s: quests %d/%d, %d Guild Points | asks: %d made, %d answered | XP buys %s%s"):format(Cn.name, Cn.done, Cn.n, Cn.points,
+      T.ask.made, T.ask.answered, (G.SAB.CFG.GuildXpBuy == true) and "on" or "off",
+      Cn.open > 0 and (" | open: " .. table.concat(Cn.texts, "; ")) or " | all quests done today"))
   else
     U.put(T.ui.guild, "guild: not in one (joining is picked up by itself)")
   end
+  U.put(T.ui.extra, ("campfire: %s | glaze farm here: %s | island %s"):format(
+    T.campFirst and (seated() and "sitting (event)" or "going (event)") or "no event",
+    T.role == "main" and "main" or (T.glazeHere and "yes" or "no"), tostring(LP:GetAttribute("Island") or "-")))
+  T.ui.pass.Parent.Visible = P.live == true
+  if P.live then U.put(T.ui.pass, ("pass: rank %s, %s points | %s"):format(tostring(P.rank or "?"), tostring(P.points or "?"), paceText(P.points, P.open))) end
   if T.ui.feedB then
-    U.put(T.ui.feedB, T.feed.on and "SUSHI FEEDER: ON (gives Bakery / Night Market butters to alts with room)" or "SUSHI FEEDER: OFF")
+    U.put(T.ui.feedB, T.feed.on and ("BEST-BUTTER FEEDER: ON (passes the %s to accounts short of it)"):format(tostring(BESTNAME or "best butter"):gsub("Butter$", "")) or "BEST-BUTTER FEEDER: OFF")
     T.ui.feedB.BackgroundColor3 = T.feed.on and C.good or C.panel2
     T.ui.feedB.TextColor3 = T.feed.on and C.ink or C.dim
   end
@@ -2432,10 +2475,25 @@ function T.paint()
       r.d.BackgroundColor3 = not s.fresh and C.bad or (s.role == "main" and C.accent or C.good)
     end
   end
+  local fmt = fmtNum
+  local tot, dtot = 0, 0
   for i, l in ipairs(T.ui.passRows) do
     local s = list[i]
     l.Parent.Visible = s ~= nil
-    if s then U.put(l, ("%s: rank %s, %s pts - %s"):format(s.name, tostring(s.rank or "?"), tostring(s.points or "?"), paceText(s.points, s.open))) end
+    if s then
+      local inc = s.name == T.me and LP:GetAttribute("IncomePerSecond") or s.inc
+      local dp = s.name == T.me and T.clan.derbyMine or s.dpts
+      local fill = s.name == T.me and (T.fill and T.fill.best) or s.fill
+      local gp = s.name == T.me and T.clan.points or s.gpts
+      tot, dtot = tot + (tonumber(inc) or 0), dtot + (tonumber(dp) or 0)
+      U.put(l, ("%s: %s/s | stack %s/%s | Derby %s | %s guild pts%s"):format(s.name, fmt(inc), tostring(fill or "?"), tostring(s.fcap or (T.fill and T.fill.cap) or 150),
+        tostring(dp or "?"), tostring(gp or "?"), (s.name ~= T.me and tostring(s.glaze) == "true") and " | glaze farm" or ""))
+    end
+  end
+  if T.ui.passRows[8] and #list < 8 then
+    local l = T.ui.passRows[#list + 1]
+    l.Parent.Visible = true
+    U.put(l, ("all: %s/s | Derby %d"):format(fmt(tot), dtot))
   end
   local n = #T.log
   U.put(T.ui.log, table.concat(T.log, "\n", math.max(1, n - 9), n))
@@ -2481,6 +2539,123 @@ T.self = { at = 0, pulls = 0 }
 -- first: CHURN's own step order + T.derbyDue). The campfire is skipped meanwhile (sitting holds the
 -- account away from its lever; its +50% cash is only for the campers, the alts). The main keeps its
 -- paid Auto Roll (faster still). Off: getgenv().SAB_TEAM_DERBYPULL = false or SAB/team/derbypull_off.txt.
+-- (v59, the user Dec 10: "make sure the accounts are farming guild points whenever possible. if there is
+-- like some way to get inf guild points ... continuously") Guild points come from the guild quests (6 a
+-- day + 75 bonus), the guild's daily goal tiers, the activity bar, Derby flags/places - and the butter
+-- ASKS: a member asks the guild for one butter (once every 4 h, GuildWeekly.asks), whoever in the same
+-- server holds that butter and gives it gets +25 Guild Points. So every alt asks for the butter its
+-- lever brings most often (counted live), and the other alts buy that butter when it lands on their pad
+-- and give it: ~30 asks a day = ~750 points for the alts. The main keeps out (its points are the user's).
+-- Off: getgenv().SAB_TEAM_ASKS = false.
+T.ask = { at = 0, seen = {}, total = 0, made = 0, answered = 0, conn = nil, plot = nil, msg = "" }
+local ASKDIR = "SAB/team_asks"
+local function askRows()
+  local A = T.clan.asks
+  return type(A) == "table" and type(A.rows) == "table" and A.rows or {}
+end
+-- an open ask of someone else in this server that this butter answers
+local function askFor(name)
+  if not name then return nil end
+  local k = key(name)
+  for _, r in ipairs(askRows()) do
+    if type(r) == "table" and not r.mine and r.here and r.b and key(r.b) == k and tonumber(r.u) ~= LP.UserId then return r end
+  end
+  return nil
+end
+T.askFor = askFor
+function T.asksOn() return T.role == "alt" and G.SAB_TEAM_ASKS ~= false and T.clan.inClan == true end
+local function askWatch()
+  local p = myPlot()
+  local m = p and p:FindFirstChild("RolledSquishy")
+  if not m or T.ask.plot == m then return end
+  if T.ask.conn then pcall(function() T.ask.conn:Disconnect() end) end
+  T.ask.plot = m
+  T.ask.conn = m.ChildAdded:Connect(function(c)
+    if not T.alive then return end
+    local k = key(c.Name)
+    T.ask.seen[k] = (T.ask.seen[k] or 0) + 1
+    T.ask.total = T.ask.total + 1
+    if askFor(c.Name) then T.ask.padSeen = os.clock() end
+  end)
+  T.conns[#T.conns + 1] = T.ask.conn
+end
+-- the butter to ask for: the one the alts' levers bring most often (the others answer it fastest), never
+-- the best one, a Limited, or one anybody keeps
+local function askPick()
+  local best, bn
+  for k, n in pairs(T.ask.seen) do
+    local full = nil
+    for sk in pairs(SI) do if key(sk) == k then full = sk break end end
+    if full and k ~= BEST and not isLimited(full) and not GOOD[k] and not (G.SAB.CFG.Targets or {})[k] and n > (bn or 0) then best, bn = full, n end
+  end
+  return best, bn
+end
+T.askPick = askPick
+function T.askTick()
+  if not T.asksOn() then return false end
+  askWatch()
+  local A = T.clan.asks
+  if type(A) ~= "table" then return false end
+  local now = workspace:GetServerTimeNow()
+  -- 1) answer: the asked butter is on my pad - buy it and give it (+25 Guild Points)
+  local held = LP:GetAttribute("SquishyEquipped")
+  local pn = padName()
+  local r = (held and held ~= "") and askFor(held) or askFor(pn)
+  if r and not T.tr.active then
+    local pl = nil
+    for _, x in ipairs(Players:GetPlayers()) do if x.UserId == tonumber(r.u) then pl = x end end
+    if not pl then return false end
+    pcall(makefolder, ASKDIR)
+    local cf = ASKDIR .. "/" .. tostring(r.id) .. ".txt"
+    local okc, body = pcall(readfile, cf)
+    local who, at = tostring(okc and body or ""):match("^(%S+) (%d+)")
+    if who and who ~= T.me and os.time() - (tonumber(at) or 0) < 60 then return false end -- (another alt answers it)
+    pcall(writefile, cf, T.me .. " " .. os.time())
+    if not (held and held ~= "") then
+      local b = buyPrompt()
+      local price = SI[pn] and tonumber(SI[pn].price)
+      if not (b and b.Enabled and price and money() >= price) then return false end
+      G.SAB.S.running = false
+      standUp()
+      task.wait(0.3)
+      local part = b.Parent:IsA("Attachment") and b.Parent.Parent or b.Parent
+      local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+      if hrp and part:IsA("BasePart") then hrp.CFrame = CFrame.new(part.Position + Vector3.new(0, 2, 3)) end
+      task.wait(0.6)
+      pcall(fireproximityprompt, b)
+      local t0 = os.clock()
+      repeat task.wait(0.2) until LP:GetAttribute("SquishyEquipped") or os.clock() - t0 > 5
+      G.SAB.S.running = true
+      held = LP:GetAttribute("SquishyEquipped")
+      if not held then return true end
+    end
+    if give({ name = pl.Name, player = pl }) then
+      T.ask.answered = T.ask.answered + 1
+      T.ask.msg = ("answered %s's ask for %s (+%s Guild Points)"):format(tostring(r.n or pl.Name), tostring(held), tostring(A.points or 25))
+      note("TEAM ASK: " .. T.ask.msg)
+      T.clan.at = math.min(T.clan.at, os.clock() - 50)
+    end
+    return true
+  end
+  -- 2) ask: once every 4 h (the game's cooldown), for the butter the levers bring most
+  if os.clock() >= T.ask.at and now >= (tonumber(A.nextAt) or 0) then
+    local mine = false
+    for _, x in ipairs(askRows()) do if type(x) == "table" and x.mine then mine = true end end
+    if not mine and not A.mine then
+      local k, n = askPick()
+      if k and (n or 0) >= 5 then
+        T.ask.at = os.clock() + 120
+        local ok, res = pcall(function() return RS.Remotes.ClanRequest:InvokeServer("askMake", k) end)
+        local okr = ok and (res == true or (type(res) == "table" and res.ok ~= false))
+        T.ask.msg = okr and ("asked the guild for %s (seen %d times on my pad)"):format(k, n) or ("ask for %s refused: %s"):format(k, tostring(type(res) == "table" and res.reason or res))
+        note("TEAM ASK: " .. T.ask.msg)
+        if okr then T.ask.made = T.ask.made + 1 end
+        T.clan.at = math.min(T.clan.at, os.clock() - 50)
+      end
+    end
+  end
+  return false
+end
 T.dp = { at = 0, nextAt = 0, pulls = 0, off = false, offAt = 0, asked = 0 }
 function T.derbyPullOn()
   if not T.alive or G.SAB_TEAM ~= T or T.role ~= "alt" or G.SAB_TEAM_DERBYPULL == false then return false end
@@ -2506,6 +2681,8 @@ function T.derbyDue()
   if C.Help and SAB.HX and tk() >= (SAB.HX.nextAt or 0) then return false end
   if C.Collect and tk() - (S.lastCollect or 0) >= (tonumber(C.Every) or 60) then return false end
   if LP:GetAttribute("AutoRollOn") == true then return false end -- (switched off first: freeAutoRoll)
+  -- (v59) a butter a guildmate here asked for: left on the pad, the team loop buys and gives it
+  if T.asksOn() and askFor(padName()) and os.clock() - (T.ask.padSeen or 0) < 30 then return false end
   return true
 end
 function T.derbyPull()
@@ -3133,6 +3310,10 @@ task.spawn(function()
       if ok and T.role == "alt" and not T.tr.active and not didG then
         local okB, didB = pcall(bestPass)
         if not okB then note("TEAM PASS error: " .. tostring(didB)) elseif didB then didG = true end
+      end
+      if ok and T.role == "alt" and not T.tr.active and not didG then
+        local okK, didK = pcall(T.askTick)
+        if not okK then note("TEAM ASK error: " .. tostring(didK)) elseif didK then didG = true end
       end
       if ok and T.role == "alt" and not T.tr.active and not didG then
         okG, didG = pcall(guildTick)

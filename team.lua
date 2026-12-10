@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 60 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 61 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -2923,6 +2923,7 @@ T.unstick = { at = 0, pad = nil, padSince = nil, pausedSince = nil, pulls = 0 }
 function T.arUnstick()
   local arOn = LP:GetAttribute("AutoRollOn") == true
   if (not arOn and not T.derbyPullOn()) or T.tr.active then T.unstick.padSince, T.unstick.pausedSince = nil, nil return false end
+  if T.cratePrize and T.cratePrize() then return false end -- (v61: a crate's prize waits - T.crateCollect, the lever does nothing)
   local SAB = G.SAB
   local U = T.unstick
   local pn = padName()
@@ -2950,6 +2951,49 @@ function T.arUnstick()
   U.pad, U.padSince, U.pausedSince = nil, nil, nil
   note(("TEAM: %s was stuck (%s) - pulled the lever"):format(arOn and "Auto Roll" or "the pad", stopped and "stopped" or ("pad: " .. tostring(pn) .. (wanted and ", not bought in 60 s" or ""))))
   return true
+end
+-- (v61, the user Dec 10: the main sat idle with "Auto Roll paused: take the butter from your opened crate
+-- first!") A crate opened while the hands were full (the game's Auto Roll opens ticked crates by itself)
+-- keeps its prize in the crate: CrateStand.Spot's CratePrompt then reads "Collect <butter>", CHURN only
+-- looks for crates to OPEN, and the Auto Roll waits for good - pulling the lever does nothing. Every
+-- account: with empty hands, walk to the stand and collect it; CHURN then deals with the butter as with
+-- any other (waxes it if wanted, a Limited goes its own way, sells the rest). Full hands: CHURN empties
+-- them first (places / sells / passes), then this collects.
+T.cc = { at = 0, since = nil, n = 0, last = nil }
+local function cratePrize()
+  local p = myPlot()
+  local cs = p and p:FindFirstChild("CrateStand")
+  local spot = cs and cs:FindFirstChild("Spot")
+  if not spot then return nil end
+  for _, d in ipairs(spot:GetDescendants()) do
+    if d:IsA("ProximityPrompt") and d.Enabled and tostring(d.ActionText):lower():find("collect") then return d, spot end
+  end
+  return nil
+end
+T.cratePrize = cratePrize
+function T.crateCollect()
+  local pr, spot = cratePrize()
+  if not pr or T.tr.active then T.cc.since = nil return false end
+  T.cc.since = T.cc.since or os.clock()
+  local held = LP:GetAttribute("SquishyEquipped")
+  if (held and held ~= "") or os.clock() < T.cc.at then return false end
+  T.cc.at = os.clock() + 10
+  local SAB = G.SAB
+  local what = tostring(pr.ObjectText)
+  SAB.S.running = false
+  standUp(true)
+  local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+  if hrp and spot:IsA("BasePart") then pcall(function() hrp.CFrame = CFrame.new(spot.Position + Vector3.new(0, 3, 3), spot.Position) end) end
+  task.wait(0.5)
+  pcall(fireproximityprompt, pr)
+  local t0 = os.clock()
+  repeat task.wait(0.2) until LP:GetAttribute("SquishyEquipped") or os.clock() - t0 > 4
+  SAB.S.running = true
+  local got = LP:GetAttribute("SquishyEquipped")
+  T.cc.n, T.cc.last, T.cc.since = T.cc.n + (got and 1 or 0), what, nil
+  note(("TEAM: %s the %s waiting in the opened crate%s"):format(got and "collected" or "tried to collect", what,
+    got and " (it was holding up the Auto Roll)" or ""))
+  return got ~= nil
 end
 local function cascadeTick()
   -- (best only: no junk is handed around for cash)
@@ -3349,6 +3393,8 @@ task.spawn(function()
       pcall(guildJoin)
       pcall(T.derbyHooks)
       if not T.campFirst then
+        local okCC, errCC = pcall(T.crateCollect)
+        if not okCC then note("TEAM CRATE error: " .. tostring(errCC)) end
         pcall(freeAutoRoll)
         pcall(T.arUnstick)
       end

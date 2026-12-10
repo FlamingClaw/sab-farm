@@ -2238,6 +2238,13 @@ function T.housekeep()
         if pcall(delfile, f) then gone = gone + 1 end
       end
     end
+    -- (v59) the guild ask claims: an ask lives 24 h at most
+    local okA, af = pcall(listfiles, "SAB/team_asks")
+    for _, f in ipairs(okA and af or {}) do
+      local okr, body = pcall(readfile, f)
+      local at = tonumber(tostring(okr and body or ""):match("^%S+ (%d+)"))
+      if (not at or at < os.time() - 86400) and pcall(delfile, f) then gone = gone + 1 end
+    end
     if gone > 0 then note(("TEAM: cleared %d old bridge folders / dumps"):format(gone)) end
   end
 end
@@ -2563,6 +2570,12 @@ local function askFor(name)
   return nil
 end
 T.askFor = askFor
+-- another alt already went for it (its claim < 60 s old): this one rolls on
+local function askClaimedByOther(r)
+  local okc, body = pcall(readfile, ASKDIR .. "/" .. tostring(r and r.id) .. ".txt")
+  local who, at = tostring(okc and body or ""):match("^(%S+) (%d+)")
+  return who ~= nil and who ~= T.me and os.time() - (tonumber(at) or 0) < 60
+end
 function T.asksOn() return T.role == "alt" and G.SAB_TEAM_ASKS ~= false and T.clan.inClan == true end
 local function askWatch()
   local p = myPlot()
@@ -2607,9 +2620,7 @@ function T.askTick()
     if not pl then return false end
     pcall(makefolder, ASKDIR)
     local cf = ASKDIR .. "/" .. tostring(r.id) .. ".txt"
-    local okc, body = pcall(readfile, cf)
-    local who, at = tostring(okc and body or ""):match("^(%S+) (%d+)")
-    if who and who ~= T.me and os.time() - (tonumber(at) or 0) < 60 then return false end -- (another alt answers it)
+    if askClaimedByOther(r) then return false end -- (another alt answers it)
     pcall(writefile, cf, T.me .. " " .. os.time())
     if not (held and held ~= "") then
       local b = buyPrompt()
@@ -2682,7 +2693,10 @@ function T.derbyDue()
   if C.Collect and tk() - (S.lastCollect or 0) >= (tonumber(C.Every) or 60) then return false end
   if LP:GetAttribute("AutoRollOn") == true then return false end -- (switched off first: freeAutoRoll)
   -- (v59) a butter a guildmate here asked for: left on the pad, the team loop buys and gives it
-  if T.asksOn() and askFor(padName()) and os.clock() - (T.ask.padSeen or 0) < 30 then return false end
+  if T.asksOn() and os.clock() - (T.ask.padSeen or 0) < 15 then
+    local r = askFor(padName())
+    if r and not askClaimedByOther(r) then return false end
+  end
   return true
 end
 function T.derbyPull()

@@ -562,6 +562,11 @@ local function altTick()
     end
   end
   T.glazeHere = full and mainBusy and BEST ~= nil and freeStations() > 0 and G.SAB_TEAM_ALTGLAZE ~= false
+  -- (v62, Dec 10: with four new accounts short of them but every station of theirs busy, five full alts
+  -- held a Funnel Cake in hand for nobody - no Derby pulls. Nobody to take it for 60 s: waxed here.)
+  if full and BEST ~= nil and not T.glazeHere and T.bp.noTakerSince and os.clock() - T.bp.noTakerSince >= 60 and freeStations() > 0 then
+    T.glazeHere = true
+  end
   -- (v60) a guildmate here asked for the best butter: kept for that ask, not waxed or dropped meanwhile
   T.askBest = T.askBestOpen ~= nil and T.askBestOpen() == true
   T.dropBest = full and (mainPaused or nobody) and not T.glazeHere and not T.askBest
@@ -965,6 +970,7 @@ local function bestPass()
     local onPad = pn ~= nil and key(pn) == BEST
     local to = onPad and bestTaker() or nil
     padHold(onPad and to == nil)
+    if onPad and to == nil then T.bp.noTakerSince = T.bp.noTakerSince or os.clock() elseif not onPad then T.bp.noTakerSince = nil end
     if T.bp.held then T.mode = ("leaving the %s on the pad: nobody can take it now (my stack is full of them)"):format(tostring(pn)) end
     -- every station of this one busy (CHURN buys only with one free): bought here to be passed on
     -- (never without the money: a short buy makes the server offer the butter for Robux)
@@ -995,7 +1001,12 @@ local function bestPass()
   if T.guildPass and T.guildPass(held) then return false end
   if os.clock() < (T.feed.globalWait or 0) or os.clock() < T.bp.at then return false end
   local to = bestTaker()
-  if not to then T.mode = ("holding the %s for an account that needs it (my stack is full of them)"):format(tostring(held)) return false end
+  if not to then
+    T.bp.noTakerSince = T.bp.noTakerSince or os.clock()
+    T.mode = ("holding the %s for an account that needs it (my stack is full of them; waxed here after 60 s)"):format(tostring(held))
+    return false
+  end
+  T.bp.noTakerSince = nil
   T.bp.at = os.clock() + 3
   if give(to) then note(("TEAM: my stack is full of the best - passed %s to %s"):format(tostring(held), to.name)) end
   return true

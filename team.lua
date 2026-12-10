@@ -183,7 +183,8 @@ local function writeMe()
     "mode=" .. tostring(T.mode or ""), "ready=" .. tostring(LP:GetAttribute("ThanksgivingReady") or 0),
     -- (these two are defined further down: reached through T)
     "cash=" .. tostring(T.money()), "upmax=" .. tostring(T.up.max == true),
-    "want=" .. (T.role == "alt" and table.concat(T.wantIdx(), ",") or ""),
+    -- (v62: a new account fills its index with its own rolls - the main's hands stay free for the best butter)
+    "want=" .. ((T.role == "alt" and not T.starter) and table.concat(T.wantIdx(), ",") or ""),
     "takes=" .. tostring(T.role == "alt" and T.takes or ""),
     "guild=" .. (T.clan.n > 0 and (T.clan.done .. "/" .. T.clan.n) or "none"),
     "gname=" .. tostring(T.clan.inClan and T.clan.name or ""),

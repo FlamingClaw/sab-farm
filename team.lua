@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 61 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 62 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -256,8 +256,20 @@ local function upgrades()
   local stations = tonumber(LP:GetAttribute("WaxStations")) or 0
   local floors = tonumber(plot:GetAttribute("FloorsUnlocked")) or 1
   local per = PlotInfo.stationsPerFloor or 6
-  -- 1. the next station (or the floor it stands on)
+  -- 1. the next station (or the floor it stands on). (v62, Dec 10: a new account had bought station 4 by
+  -- hand before 3 - "BuyWax 4: You can't buy this one" for ever. The slots are bought by number; the
+  -- lowest one not Unlocked is the next.)
   local n = stations + 1
+  do
+    local ws = plot:FindFirstChild("WaxStations")
+    if ws then
+      for i = 1, (PlotInfo.totalWaxStationCount or 24) do
+        local st = ws:FindFirstChild(tostring(i))
+        if st and st:GetAttribute("Unlocked") ~= true then n = i break end
+        if i == (PlotInfo.totalWaxStationCount or 24) then n = i + 1 end
+      end
+    end
+  end
   if n <= (PlotInfo.totalWaxStationCount or 24) then
     local needFloor = math.ceil(n / per)
     if needFloor > floors then
@@ -436,6 +448,11 @@ local function clanState()
   -- (v59) the guild's butter asks ({ nextAt, points, rows = { id, u, n, b, here, mine, left } })
   Cn.asks = type(d.asks) == "table" and d.asks or Cn.asks
   Cn.gpoints = tonumber(d.points) or Cn.gpoints
+  -- (v62) the guild's level and bank (GuildBank: up = { money = n, ... }, bank = points, captain)
+  Cn.level = clan and tonumber(clan.level) or Cn.level
+  Cn.xp, Cn.xpTo = clan and tonumber(clan.xp) or Cn.xp, clan and tonumber(clan.xpTo) or Cn.xpTo
+  Cn.count = clan and tonumber(clan.count) or Cn.count
+  Cn.bank = type(d.bank) == "table" and d.bank or Cn.bank
   if Cn.inClan and type(t) == "table" then
     Cn.resetsAt = tonumber(t.resetsAt) or 0
     for _, x in ipairs(t.list or {}) do
@@ -583,6 +600,16 @@ local function altTick()
   T.takes = table.concat(takes, ",")
   -- (the stack's own "anything better than your weakest butter" would wax every Picnic: off on the alts)
   C.Best = 0
+  -- (v62, the user Dec 10: four new accounts "integrate everything properly and completely") A new
+  -- account cannot buy the best butter (3.9e23) for days: it would sit idle with 2 stations and $2/s.
+  -- While its cash and an hour of income stay below the best butter's price and its stack is not full of
+  -- it, it climbs like a fresh farm - CHURN's UPGRADES (Best = 4: anything better than the weakest
+  -- butter in its stack) - and the best butter itself still comes from the team (asks, passes) and is
+  -- waxed first. Off: getgenv().SAB_TEAM_STARTER = false.
+  local bp = BESTNAME and SI[BESTNAME] and tonumber(SI[BESTNAME].price) or nil
+  T.starter = G.SAB_TEAM_STARTER ~= false and BEST ~= nil and bp ~= nil and not full
+    and money() < bp and (tonumber(LP:GetAttribute("IncomePerSecond")) or 0) * 3600 < bp
+  if T.starter then C.Best = 4 end
   for k in pairs(LIMITED) do Tg[k] = true end
   C.NoWax = full
   if full then
@@ -628,7 +655,7 @@ local function altTick()
     C.Campfire = true
     SAB.CF.nextAt = 0
   end
-  T.mode = (T.bestOnly and ("best only: " .. tostring(BEST) .. (full and (" (my stack is full of them: " .. F.best .. "/" .. F.cap .. (T.glazeHere and ", glaze-farming them here: the main's stations are all busy)" or ", none waxed here)")) or "")) or ((P.need or guildLate) and "keep+wax (quest)" or "sell (pulls go on)")) .. (giftWaiting and (C.Targets[key(held)] and ", gift to wax" or ", gift to sell") or "")
+  T.mode = (T.bestOnly and ("best only: " .. tostring(BEST) .. (full and (" (my stack is full of them: " .. F.best .. "/" .. F.cap .. (T.glazeHere and ", glaze-farming them here: the main's stations are all busy)" or ", none waxed here)")) or (T.starter and " (new account: climbing with the best butter it can afford, the team sends the best one)" or ""))) or ((P.need or guildLate) and "keep+wax (quest)" or "sell (pulls go on)")) .. (giftWaiting and (C.Targets[key(held)] and ", gift to wax" or ", gift to sell") or "")
     .. (wantUp and ", campfire waits" or ", campfire on")
 end
 
@@ -1437,6 +1464,20 @@ local function isHigh(n)
   for j, r in ipairs(list) do if r == "Exotic" then ex = j end end
   return i >= ex
 end
+-- (v62, the user Dec 10: "stop buying more exotics. Like keep what we have as it is, if something is normal
+-- or big, delete those, just keep the huge only and stop buying any more exotic ... Once everyone has
+-- ideal teams, change it to just cosmic farms and there's no limit ... just keep making huge of seahorse
+-- and whales") Exotic: never adopted / wished / gathered for fusing; regular and Big ones are sold
+-- (T.exoPurge, every account; worn ones once off); Exotic Huges are kept and still handed out as before.
+-- Cosmic: no cap - the open-ended flow (copies to the main, fused, Huges handed on).
+T.NOBUY = G.SAB_TEAM_NOBUY or { Exotic = true }
+local function noBuy(n)
+  local S0 = SABx()
+  local I = S0 and S0.PX.info()
+  local p = I and I.Pets and I.Pets[n]
+  return p ~= nil and T.NOBUY[p.rarity] == true
+end
+T.noBuy = noBuy
 T.isHigh = isHigh
 -- what the main worked out (SAB/team/econ.txt): the pets wanted, what each account sells, which spare
 -- pets would better another account's teams
@@ -1575,7 +1616,8 @@ local function econCompute()
   e.exoRoom = exoRoom
   for n in pairs(names) do
     if I and I.Pets and I.Pets[n] then
-      local high = isHigh(n) and not T.PETGOALS[n] -- (v59: PETGOALS pets go only as far as the goals)
+      local high = isHigh(n) -- (v62: the PETGOALS counts are minimums again - no cap on Cosmics)
+      local nb = noBuy(n) -- (v62: an Exotic: never bought, its copies / Bigs are sold where they are)
       local needU, short = 0, {}
       for _, a in ipairs(acc) do
         local g = a.goal[n] or ZERO
@@ -1605,10 +1647,12 @@ local function econCompute()
       table.sort(pool, function(x, y) if (x.a.role == "main") ~= (y.a.role == "main") then return x.a.role == "main" end return x.u > y.u end)
       local have = 0
       for _, x in ipairs(pool) do have = have + x.u end
-      if high or needU > have then e.wanted[n] = true end
+      if (high or needU > have) and not nb then e.wanted[n] = true end
       local res = 0
       for _, x in ipairs(pool) do
-        if high then
+        if nb and x.v ~= "Huge" then
+          -- (v62) not gathered: T.exoPurge sells it where it is
+        elseif high then
           -- Exotic / Cosmic copies and Bigs: to the main (it fuses them on); an Exotic Huge stays on the
           -- alt it is on (the main hands them out); a Star Whale of any size goes to the main (it keeps them)
           if x.v ~= "Huge" or T.MAINALL[n] then moveTo(x.a, x.id)
@@ -1735,6 +1779,39 @@ local function sellTick()
   end
 end
 T.sellTick = sellTick
+-- (v62) the Exotic regular / Big pets go (the user: "if something is normal or big, delete those, just keep
+-- the huge only"): sold, 20 at a time, never a worn / team one (that one goes once the teams are rebuilt
+-- without it), a named one, or anything Huge.
+T.purge = { at = 0, n = 0 }
+function T.exoPurge()
+  if not T.sellOn or T.tr.active or os.clock() < T.purge.at or G.SAB_TEAM_EXOPURGE == false then return end
+  T.purge.at = os.clock() + 60
+  local S0 = SABx()
+  local d = petD()
+  if not d then return end
+  local keep = teamSet(d)
+  local ids, what = {}, {}
+  for _, p in ipairs(d.pets or {}) do
+    local id = tostring(p.id)
+    if #ids < 20 and noBuy(p.name) and (p.variant or "") ~= "Huge" and not keep[id] and not p.named
+      and not (p.nickname and p.nickname ~= "") then
+      ids[#ids + 1] = id
+      local k = S0.PX.nice(p.name, p.variant or "")
+      what[k] = (what[k] or 0) + 1
+    end
+  end
+  if #ids == 0 then return end
+  local r = S0.PX.call("sellMany", { ids = ids })
+  if type(r) == "table" and r.ok then
+    T.purge.n = T.purge.n + #ids
+    local parts = {} for k, c in pairs(what) do parts[#parts + 1] = c .. "x " .. k end table.sort(parts)
+    note(("TEAM PETS: removed %d Exotic regular/Big pet(s) (Huges kept): %s"):format(#ids, table.concat(parts, ", ")))
+    if T.role == "main" and T.econ then T.econ.dirty = true end
+  else
+    note("TEAM PETS: Exotic removal refused: " .. tostring(type(r) == "table" and (r.reason or r.text) or r))
+    T.purge.at = os.clock() + 600
+  end
+end
 
 -- the main's fusing: one fuse a tick, its own spare pets only (never one in a team or its best teams)
 local function mainFuse()
@@ -1763,7 +1840,7 @@ local function mainFuse()
     return false
   end
   for name, en in pairs(inv) do
-    local high = isHigh(name) and not T.PETGOALS[name] -- (v59: fused only for the goals)
+    local high = isHigh(name) and not noBuy(name) -- (v62: Cosmics fused on without a cap; Exotics not fused)
     local sh = e.short[name] or {}
     local hShort, bShort = 0, 0
     for _, x in pairs(sh) do hShort, bShort = hShort + x.H, bShort + x.B end
@@ -1881,7 +1958,7 @@ local function designate(mainInv, owed)
   for who in pairs(room) do order[#order + 1] = who end
   table.sort(order, function(a, b) if prio(a) ~= prio(b) then return prio(a) < prio(b) end return a < b end)
   local names = {}
-  for name in pairs(mainInv) do if isHigh(name) and not T.MAINALL[name] and not T.PETGOALS[name] then names[#names + 1] = name end end
+  for name in pairs(mainInv) do if isHigh(name) and not T.MAINALL[name] then names[#names + 1] = name end end
   table.sort(names)
   for _, name in ipairs(names) do
     local en = mainInv[name]
@@ -3216,9 +3293,100 @@ local function shopWants(it, choice)
   return false
 end
 T.shopWants = shopWants
+-- (v62, the user Dec 10: "i have started a new guild so i need u to help upgrade our guild and make it
+-- stronger and better and level it up as quickly and efficiently as possible as well as unlock the
+-- upgrades") The guild bank (GuildBank): members donate Guild Points, only the Captain spends them.
+-- Upgrades (each a guild level gate): Guild Money / Wax / Glaze / Luck 3000, 6000, 12000, 24000, 48000
+-- points at guild level 4, 8, 12, 16, 20 (+2% income, +2% wax speed, +1% Golden, +1 roll every 10..2
+-- pulls a level); Islands 2000 / 3500 / 5000 at level 3 / 5 / 7 (6 more players each); Member Slots from
+-- level 5. Guild XP (levels 2000 / 6000 / 12000 / 20000 / 32000 / 48000 / 70000 / 100000 / 140000 /
+-- 192000 / 260000 ...) comes from the daily quests (~3400 a member a day with the bonus) and XP gifts.
+-- With 10 accounts the quests alone pass level 4 tomorrow and 8 in ~3 days, while the four tracks need
+-- 12000 + 24000 points by then: the points are the short side. So every alt donates its Guild Points
+-- while the bank holds less than what the guild can buy by its next level (T.bankNeed), and buys XP
+-- gifts with them only when the bank is ahead. The Captain buys in the order Money, Wax, Glaze, Luck as
+-- soon as a level and the bank allow; Islands only when the members would not fit. The main's own Guild
+-- Points stay the user's (never donated). Off: getgenv().SAB_TEAM_GUILDBANK = false.
+T.BANK_ORDER = { "money", "wax", "glaze", "luck" }
+T.bankT = { at = 0, donated = 0, bought = 0, msg = "" }
+local TRACK_COSTS, TRACK_GATES = { 3000, 6000, 12000, 24000, 48000 }, { 4, 8, 12, 16, 20 }
+local ISLE_COSTS, ISLE_GATES = { 0, 2000, 3500, 5000 }, { 0, 3, 5, 7 }
+pcall(function()
+  local GB = require(RS.Modules.GuildBank)
+  local t = GB.tuning
+  if type(t) == "table" and type(t.trackCosts) == "table" then TRACK_COSTS, TRACK_GATES = t.trackCosts, t.trackGates end
+end)
+-- what the bank should hold: every upgrade the guild can buy now or at its next level
+function T.bankNeed(Cn)
+  local L = tonumber(Cn.level) or 1
+  local up = type(Cn.bank) == "table" and type(Cn.bank.up) == "table" and Cn.bank.up or {}
+  local need = 0
+  for _, id in ipairs(T.BANK_ORDER) do
+    for lv = (tonumber(up[id]) or 0) + 1, #TRACK_COSTS do
+      if (TRACK_GATES[lv] or 99) <= L + 1 then need = need + TRACK_COSTS[lv] end
+    end
+  end
+  return need
+end
+function T.guildBank()
+  local Cn = T.clan
+  if G.SAB_TEAM_GUILDBANK == false or not Cn.inClan or type(Cn.bank) ~= "table" or os.clock() < T.bankT.at then return end
+  T.bankT.at = os.clock() + 60
+  local B = Cn.bank
+  local bank = tonumber(B.bank) or 0
+  local L = tonumber(Cn.level) or 1
+  local up = type(B.up) == "table" and B.up or {}
+  local R = RS.Remotes:FindFirstChild("ClanRequest")
+  -- the Captain: buy what the level and the bank allow
+  if B.captain == true then
+    local function buy(card, cost, what)
+      local ok, v = pcall(function() return R:InvokeServer("bankBuy", card) end)
+      local okr = ok and type(v) == "table" and v.ok
+      note(("TEAM GUILD BANK: %s for %d points - %s"):format(what, cost, okr and "bought" or ("no: " .. tostring(type(v) == "table" and (v.reason or v.text) or v))))
+      if okr then T.bankT.bought = T.bankT.bought + 1 T.clan.at = -1e9 end
+      return okr
+    end
+    -- Islands first only when the guild's members would not fit (6 players an island)
+    local isl = tonumber(up.server) or 1
+    local islands = math.min(isl, #ISLE_COSTS) + 1
+    if (tonumber(Cn.count) or 0) > islands * 6 and ISLE_COSTS[isl + 1] and (ISLE_GATES[isl + 1] or 99) <= L and bank >= ISLE_COSTS[isl + 1] then
+      if buy("up:server", ISLE_COSTS[isl + 1], ("Islands %d"):format(islands + 1)) then return end
+    end
+    for _, id in ipairs(T.BANK_ORDER) do
+      local lv = (tonumber(up[id]) or 0) + 1
+      local cost, gate = TRACK_COSTS[lv], TRACK_GATES[lv]
+      if cost and gate and gate <= L and bank >= cost then
+        if buy("up:" .. id, cost, ("Guild %s %d"):format(id, lv)) then return end
+      end
+    end
+  end
+  -- the alts: points into the bank while it is behind
+  T.bankDonating = false
+  if T.role ~= "alt" then return end
+  local need = T.bankNeed(Cn)
+  local pts = tonumber(Cn.points) or 0
+  T.bankT.msg = ("bank %d / %d for the next upgrades (guild lv%d)"):format(bank, need, L)
+  if bank < need then
+    T.bankDonating = true
+    local amt = math.min(pts, need - bank)
+    if amt >= 50 then
+      local ok, v = pcall(function() return R:InvokeServer("bankDonate", "custom", math.floor(amt)) end)
+      local okr = ok and type(v) == "table" and v.ok
+      if okr then
+        T.bankT.donated = T.bankT.donated + math.floor(amt)
+        note(("TEAM GUILD BANK: donated %d Guild Points (bank %d / %d)"):format(math.floor(amt), bank + math.floor(amt), need))
+        T.clan.at = -1e9
+      else
+        note("TEAM GUILD BANK: donation refused: " .. tostring(type(v) == "table" and (v.reason or v.text) or v))
+        T.bankT.at = os.clock() + 600
+      end
+    end
+  end
+end
 local function guildShop()
   local Cn = T.clan
   if not Cn.inClan or T.shopOff or os.clock() < T.g.shopAt then return end
+  if T.bankDonating then return end -- (v62: the points go to the guild bank first)
   T.g.shopAt = os.clock() + 90
   local choice = shopChoice()
   -- (v55, the user Dec 7: the alts stop buying Guild XP gifts - CHURN's GUILD XP BUYS switch (Server >
@@ -3389,6 +3557,8 @@ task.spawn(function()
         if not SAB.CFG.Campfire then SAB.CFG.Campfire = true SAB.CF.nextAt = 0 end
         T.mode = (SAB.CF.seat and SAB.CF.seat() and "at the campfire" or "going to the campfire") .. " (event: +cash for every camper) - " .. tostring(T.mode)
       end
+      local okBk, errBk = pcall(T.guildBank)
+      if not okBk then note("TEAM GUILD BANK error: " .. tostring(errBk)) end
       pcall(guildShop)
       pcall(guildJoin)
       pcall(T.derbyHooks)
@@ -3403,6 +3573,8 @@ task.spawn(function()
       if not okA then note("TEAM ADVENT error: " .. tostring(errA)) end
       local okSell, errSell = pcall(T.sellTick)
       if not okSell then note("TEAM PETS sell error: " .. tostring(errSell)) end
+      local okPu, errPu = pcall(T.exoPurge)
+      if not okPu then note("TEAM PETS exotic removal error: " .. tostring(errPu)) end
       local okG, didG = true, false
       if T.campFirst then didG = true end -- (v59: passing, guild quests and own rolls wait for the campfire)
       if ok and T.role == "alt" and not T.tr.active and not didG then

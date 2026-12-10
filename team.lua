@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 59 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 60 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -545,7 +545,9 @@ local function altTick()
     end
   end
   T.glazeHere = full and mainBusy and BEST ~= nil and freeStations() > 0 and G.SAB_TEAM_ALTGLAZE ~= false
-  T.dropBest = full and (mainPaused or nobody) and not T.glazeHere
+  -- (v60) a guildmate here asked for the best butter: kept for that ask, not waxed or dropped meanwhile
+  T.askBest = T.askBestOpen ~= nil and T.askBestOpen() == true
+  T.dropBest = full and (mainPaused or nobody) and not T.glazeHere and not T.askBest
   local giftWaiting = isGood(held)
   -- targets: always keep good butters; everything else only while a quest needs waxing/buying
   -- gifts from the main: Sushi is always waxed; another good butter only while this account still
@@ -567,7 +569,9 @@ local function altTick()
   for k in pairs(GOOD) do
     -- Sushi always; the others by what they earn against a Sushi and how many stations are free (above);
     -- one missing from the index once; else it is sold for cash
-    if full and k == BEST and T.glazeHere then
+    if k == BEST and T.askBest then
+      Tg[k] = true -- (v60: kept for the ask, askTick gives it)
+    elseif full and k == BEST and T.glazeHere then
       Tg[k] = true -- (v59: glaze-farmed here)
     elseif full and k == BEST and T.dropBest then
       Tg[k] = nil -- (v47: the main is paused - not kept, rolled past, one in hand sold)
@@ -587,10 +591,17 @@ local function altTick()
     -- (a stack full of the best has it in its index already)
     for k in pairs(need) do if k ~= BEST then W[k] = true end end
     for k in pairs(SAB.IX and SAB.IX.need or {}) do if ALL[k] and k ~= BEST then W[k] = true end end
-    if T.glazeHere then W[BEST] = true end
+    if T.glazeHere and not T.askBest then W[BEST] = true end
     C.WaxOk = W
   elseif T.bestOnly then
     C.WaxOk = nil
+    -- (v60) an alt still short of them waxes its own - but not one in hand an ask waits for
+    if T.askBest and held and key(held) == BEST then C.WaxOk = {} C.NoWax = true end
+  end
+  -- (v60) the best on the pad with an ask open: CHURN's buy held off, askTick buys it to give
+  if T.askBest and BEST and T.padName and key(T.padName() or "") == BEST then
+    local S = SAB.S
+    S.lastBuyAt = ((type(tick) == "function") and tick or os.clock)() + 20
   end
   -- holding something with no station free (a gift to wax, an index butter): after 60 s it is sold
   -- rather than blocking everything else (never a Sushi or a Limited - those wait for a station)
@@ -848,6 +859,7 @@ local function padName()
   local c = m and m:GetChildren()[1]
   return c and c.Name
 end
+T.padName = padName
 local function buyPrompt()
   local p = myPlot()
   local h = p and p:FindFirstChild("RolledSquishyPlaceHolder")
@@ -914,6 +926,8 @@ local function padHold(on)
 end
 T.padHold = padHold
 local function bestPass()
+  -- (v60) an open ask for the best butter takes it first (askTick): nothing passed or held here
+  if T.role == "alt" and T.askBestOpen and T.askBestOpen() then return false end
   if T.role ~= "alt" or not (T.bestOnly and BEST) or not T.full or T.dropBest then padHold(false) return false end
   -- (v59) glaze-farmed here: bought and placed by CHURN, unless an alt still short of them can take it
   if T.glazeHere and not pickAlt(BEST) then padHold(false) return false end
@@ -2550,10 +2564,16 @@ T.self = { at = 0, pulls = 0 }
 -- like some way to get inf guild points ... continuously") Guild points come from the guild quests (6 a
 -- day + 75 bonus), the guild's daily goal tiers, the activity bar, Derby flags/places - and the butter
 -- ASKS: a member asks the guild for one butter (once every 4 h, GuildWeekly.asks), whoever in the same
--- server holds that butter and gives it gets +25 Guild Points. So every alt asks for the butter its
--- lever brings most often (counted live), and the other alts buy that butter when it lands on their pad
--- and give it: ~30 asks a day = ~750 points for the alts. The main keeps out (its points are the user's).
--- Off: getgenv().SAB_TEAM_ASKS = false.
+-- server holds that butter and gives it gets +25 Guild Points. The main keeps out (its points are the
+-- user's). Off: getgenv().SAB_TEAM_ASKS = false.
+-- (v60, the user Dec 10: "I want it to ask for the best butter only and since request can be made every 4
+-- hour that gives accounts enough time to roll it and give it ... no overlapping or fighting") Every alt
+-- asks for the best butter (BESTNAME) once its 4 h are up. A best butter that lands on another alt's
+-- pad goes to an open ask FIRST: the asker passes it on by the usual rules (to an alt short of them, the
+-- main's free station, its own glaze farm), so nothing is lost and the giver gets its +25. While such an
+-- ask waits, this alt's CHURN neither buys nor waxes the best butter (T.askBest: no pad buy, no WaxOk,
+-- never sold or rolled past), bestPass leaves it to askTick, and an asker that cannot take it three
+-- times is skipped (then the usual rules again).
 T.ask = { at = 0, seen = {}, total = 0, made = 0, answered = 0, conn = nil, plot = nil, msg = "" }
 local ASKDIR = "SAB/team_asks"
 local function askRows()
@@ -2561,22 +2581,29 @@ local function askRows()
   return type(A) == "table" and type(A.rows) == "table" and A.rows or {}
 end
 -- an open ask of someone else in this server that this butter answers
-local function askFor(name)
-  if not name then return nil end
-  local k = key(name)
-  for _, r in ipairs(askRows()) do
-    if type(r) == "table" and not r.mine and r.here and r.b and key(r.b) == k and tonumber(r.u) ~= LP.UserId then return r end
-  end
-  return nil
-end
-T.askFor = askFor
 -- another alt already went for it (its claim < 60 s old): this one rolls on
 local function askClaimedByOther(r)
   local okc, body = pcall(readfile, ASKDIR .. "/" .. tostring(r and r.id) .. ".txt")
   local who, at = tostring(okc and body or ""):match("^(%S+) (%d+)")
   return who ~= nil and who ~= T.me and os.time() - (tonumber(at) or 0) < 60
 end
+T.askClaimedByOther = askClaimedByOther
+T.ask.fails, T.ask.skip = {}, {}
+local function askFor(name)
+  if not name then return nil end
+  local k = key(name)
+  for _, r in ipairs(askRows()) do
+    if type(r) == "table" and not r.mine and r.here and r.b and key(r.b) == k and tonumber(r.u) ~= LP.UserId
+      and not T.ask.skip[tostring(r.id)] and not askClaimedByOther(r) then return r end
+  end
+  return nil
+end
+T.askFor = askFor
 function T.asksOn() return T.role == "alt" and G.SAB_TEAM_ASKS ~= false and T.clan.inClan == true end
+-- (v60) an open ask for the best butter this alt can answer (altTick / bestPass read it)
+function T.askBestOpen()
+  return T.asksOn() and BESTNAME ~= nil and askFor(BESTNAME) ~= nil
+end
 local function askWatch()
   local p = myPlot()
   local m = p and p:FindFirstChild("RolledSquishy")
@@ -2588,20 +2615,21 @@ local function askWatch()
     local k = key(c.Name)
     T.ask.seen[k] = (T.ask.seen[k] or 0) + 1
     T.ask.total = T.ask.total + 1
-    if askFor(c.Name) then T.ask.padSeen = os.clock() end
+    if askFor(c.Name) then
+      T.ask.padSeen = os.clock()
+      -- (CHURN buys a ticked butter within 0.1 s: held off right here, askTick buys it to give)
+      local S = G.SAB and G.SAB.S
+      if S then S.lastBuyAt = ((type(tick) == "function") and tick or os.clock)() + 20 end
+    end
   end)
   T.conns[#T.conns + 1] = T.ask.conn
 end
 -- the butter to ask for: the one the alts' levers bring most often (the others answer it fastest), never
 -- the best one, a Limited, or one anybody keeps
 local function askPick()
-  local best, bn
-  for k, n in pairs(T.ask.seen) do
-    local full = nil
-    for sk in pairs(SI) do if key(sk) == k then full = sk break end end
-    if full and k ~= BEST and not isLimited(full) and not GOOD[k] and not (G.SAB.CFG.Targets or {})[k] and n > (bn or 0) then best, bn = full, n end
-  end
-  return best, bn
+  -- (v60: the best butter only - the user)
+  if BESTNAME and not isLimited(BESTNAME) then return BESTNAME, T.ask.seen[BEST] or 0 end
+  return nil
 end
 T.askPick = askPick
 function T.askTick()
@@ -2640,7 +2668,17 @@ function T.askTick()
       held = LP:GetAttribute("SquishyEquipped")
       if not held then return true end
     end
-    if give({ name = pl.Name, player = pl }) then
+    local okg = give({ name = pl.Name, player = pl })
+    if not okg then
+      local id = tostring(r.id)
+      T.ask.fails[id] = (T.ask.fails[id] or 0) + 1
+      if T.ask.fails[id] >= 3 then
+        T.ask.skip[id] = true
+        pcall(delfile, cf)
+        note(("TEAM ASK: %s could not take the %s three times - back to the usual rules"):format(tostring(r.n or pl.Name), tostring(held)))
+      end
+    end
+    if okg then
       T.ask.answered = T.ask.answered + 1
       T.ask.msg = ("answered %s's ask for %s (+%s Guild Points)"):format(tostring(r.n or pl.Name), tostring(held), tostring(A.points or 25))
       note("TEAM ASK: " .. T.ask.msg)
@@ -2654,11 +2692,11 @@ function T.askTick()
     for _, x in ipairs(askRows()) do if type(x) == "table" and x.mine then mine = true end end
     if not mine and not A.mine then
       local k, n = askPick()
-      if k and (n or 0) >= 5 then
+      if k then
         T.ask.at = os.clock() + 120
         local ok, res = pcall(function() return RS.Remotes.ClanRequest:InvokeServer("askMake", k) end)
         local okr = ok and (res == true or (type(res) == "table" and res.ok ~= false))
-        T.ask.msg = okr and ("asked the guild for %s (seen %d times on my pad)"):format(k, n) or ("ask for %s refused: %s"):format(k, tostring(type(res) == "table" and res.reason or res))
+        T.ask.msg = okr and ("asked the guild for %s"):format(k) or ("ask for %s refused: %s"):format(k, tostring(type(res) == "table" and res.reason or res))
         note("TEAM ASK: " .. T.ask.msg)
         if okr then T.ask.made = T.ask.made + 1 end
         T.clan.at = math.min(T.clan.at, os.clock() - 50)
@@ -3322,12 +3360,12 @@ task.spawn(function()
       local okG, didG = true, false
       if T.campFirst then didG = true end -- (v59: passing, guild quests and own rolls wait for the campfire)
       if ok and T.role == "alt" and not T.tr.active and not didG then
-        local okB, didB = pcall(bestPass)
-        if not okB then note("TEAM PASS error: " .. tostring(didB)) elseif didB then didG = true end
+        local okK, didK = pcall(T.askTick) -- (v60: an ask for the best butter before passing it on)
+        if not okK then note("TEAM ASK error: " .. tostring(didK)) elseif didK then didG = true end
       end
       if ok and T.role == "alt" and not T.tr.active and not didG then
-        local okK, didK = pcall(T.askTick)
-        if not okK then note("TEAM ASK error: " .. tostring(didK)) elseif didK then didG = true end
+        local okB, didB = pcall(bestPass)
+        if not okB then note("TEAM PASS error: " .. tostring(didB)) elseif didB then didG = true end
       end
       if ok and T.role == "alt" and not T.tr.active and not didG then
         okG, didG = pcall(guildTick)

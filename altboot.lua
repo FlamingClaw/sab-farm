@@ -19,7 +19,11 @@ end)
 local function url(file) return "https://raw.githubusercontent.com/FlamingClaw/sab-farm/" .. REF .. "/" .. file .. (REF == BRANCH and ("?t=" .. tick()) or "") end
 local BR, FARM, TEAM = url("bridge.lua"), url("SAB_Farm.lua"), url("team.lua")
 if not game:IsLoaded() then game.Loaded:Wait() end
-if game.PlaceId ~= 80959592833753 then return end -- only in Stack A Butter Squishy (safe in an autoexec folder)
+-- only in Stack A Butter Squishy (safe in an autoexec folder). (Dec 10: the game's new Guild Islands are
+-- their own place, 97201694246494, in the same game - universe 10638886777 - so the game is checked, not
+-- only the main place.)
+local SAB_PLACES = { [80959592833753] = true, [97201694246494] = true }
+if not SAB_PLACES[game.PlaceId] and game.GameId ~= 10638886777 then return end
 local G = getgenv()
 local LP = game:GetService("Players").LocalPlayer
 if not (G.SAB_BRIDGE and G.SAB_BRIDGE.alive) then

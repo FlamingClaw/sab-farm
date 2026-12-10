@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 58 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 59 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -130,7 +130,16 @@ local function freeStations()
 end
 local function humanoid() return LP.Character and LP.Character:FindFirstChildOfClass("Humanoid") end
 local function seated() local h = humanoid() return h ~= nil and h.Sit == true end
-local function standUp()
+-- (v59, the user Dec 10: "when the campfire event happens, the accounts should go to it unless something
+-- else that is really important is happening ... make campfire be priority ... its only for 5mins")
+-- The campfire gives every camper +50% cash per camper (6 logs: all six of ours = +300% each, the
+-- main's income x4). While it burns (workspace.NightSeats) T.campFirst is set and nothing of the
+-- team's own stands an account up or walks it off (passing, feeding, guild quests, Derby pulls, pet
+-- trades not started). The exceptions, really important: a Limited in an alt's hand (taken to the
+-- main at once, its own branch) and a pet trade already under way. Off: getgenv().SAB_TEAM_CAMPFIRST = false.
+T.campFirst = false
+local function standUp(force)
+  if T.campFirst and not force then return end
   pcall(function() RS.Remotes.LeaveSeat:FireServer() end)
   local h = humanoid()
   if h and h.Sit then h.Sit = false h.Jump = true end
@@ -510,11 +519,25 @@ local function altTick()
         if s.role == "main" then sawMain = true end
         local f = tonumber(s.fill)
         if not f or f < (tonumber(s.fcap) or 150) then nobody = false end
+        -- (v59: a main with a free station glaze-farms them - it takes the alts' ones)
+        if s.role == "main" and (tonumber(s.free) or 0) > 0 then nobody = false end
       end
     end
     if not sawMain then nobody = false end
   end
-  T.dropBest = full and (mainPaused or nobody)
+  -- (v59, the user Dec 10: "if the alts are already maxed, let them place butters still to farm for glaze
+  -- if the main has all stations full") A full alt waxes the best butter again - every finish a glaze
+  -- roll on its own stack (a glazed one takes a plain one's place) - while every station of the main is
+  -- busy (the main glaze-farms first: one with a free station still gets the alts' rolls) and it has a
+  -- station free. An alt still short of them is served first (bestPass).
+  local mainBusy = false
+  if full and not mainPaused then
+    for _, s in ipairs(T.peers()) do
+      if s.fresh and s.role == "main" and s.free ~= nil and (tonumber(s.free) or 1) == 0 then mainBusy = true end
+    end
+  end
+  T.glazeHere = full and mainBusy and BEST ~= nil and freeStations() > 0 and G.SAB_TEAM_ALTGLAZE ~= false
+  T.dropBest = full and (mainPaused or nobody) and not T.glazeHere
   local giftWaiting = isGood(held)
   -- targets: always keep good butters; everything else only while a quest needs waxing/buying
   -- gifts from the main: Sushi is always waxed; another good butter only while this account still
@@ -536,7 +559,9 @@ local function altTick()
   for k in pairs(GOOD) do
     -- Sushi always; the others by what they earn against a Sushi and how many stations are free (above);
     -- one missing from the index once; else it is sold for cash
-    if full and k == BEST and T.dropBest then
+    if full and k == BEST and T.glazeHere then
+      Tg[k] = true -- (v59: glaze-farmed here)
+    elseif full and k == BEST and T.dropBest then
       Tg[k] = nil -- (v47: the main is paused - not kept, rolled past, one in hand sold)
     elseif full and k == BEST then
       Tg[k] = true -- (kept, never sold: passed on to an account that needs it, or left on the pad)
@@ -554,6 +579,7 @@ local function altTick()
     -- (a stack full of the best has it in its index already)
     for k in pairs(need) do if k ~= BEST then W[k] = true end end
     for k in pairs(SAB.IX and SAB.IX.need or {}) do if ALL[k] and k ~= BEST then W[k] = true end end
+    if T.glazeHere then W[BEST] = true end
     C.WaxOk = W
   elseif T.bestOnly then
     C.WaxOk = nil
@@ -583,7 +609,7 @@ local function altTick()
     C.Campfire = true
     SAB.CF.nextAt = 0
   end
-  T.mode = (T.bestOnly and ("best only: " .. tostring(BEST) .. (full and (" (my stack is full of them: " .. F.best .. "/" .. F.cap .. ", none waxed here)") or "")) or ((P.need or guildLate) and "keep+wax (quest)" or "sell (pulls go on)")) .. (giftWaiting and (C.Targets[key(held)] and ", gift to wax" or ", gift to sell") or "")
+  T.mode = (T.bestOnly and ("best only: " .. tostring(BEST) .. (full and (" (my stack is full of them: " .. F.best .. "/" .. F.cap .. (T.glazeHere and ", glaze-farming them here: the main's stations are all busy)" or ", none waxed here)")) or "")) or ((P.need or guildLate) and "keep+wax (quest)" or "sell (pulls go on)")) .. (giftWaiting and (C.Targets[key(held)] and ", gift to wax" or ", gift to sell") or "")
     .. (wantUp and ", campfire waits" or ", campfire on")
 end
 
@@ -881,6 +907,8 @@ end
 T.padHold = padHold
 local function bestPass()
   if T.role ~= "alt" or not (T.bestOnly and BEST) or not T.full or T.dropBest then padHold(false) return false end
+  -- (v59) glaze-farmed here: bought and placed by CHURN, unless an alt still short of them can take it
+  if T.glazeHere and not pickAlt(BEST) then padHold(false) return false end
   local held = LP:GetAttribute("SquishyEquipped")
   local hb = held ~= nil and held ~= "" and key(held) == BEST
   if not hb then
@@ -2038,7 +2066,7 @@ local function limitedToMain()
       elseif isLimited(st.holding) then
         say("holding " .. tostring(held) .. " - the main is busy with another Limited, waiting")
       else
-        standUp()
+        standUp(true) -- (a Limited first, even at the campfire)
         local th = nearTo(main)
         task.wait(0.8)
         local gp = th and th:FindFirstChild("GivePrompt")
@@ -2119,6 +2147,23 @@ function T.housekeep()
   local SAB = G.SAB
   if not SAB then return end
   if SAB.CFG.MemLimit ~= T.MEMLIMIT then SAB.CFG.MemLimit = T.MEMLIMIT end
+  -- (v59, the user Dec 10: "re-enable the guild exp upgrade auto buy by the alts only") switched on once
+  -- per alt and saved (SAB/team/gxp_on_<name>.txt remembers it was done: the GUILD XP BUYS switch is
+  -- the user's again after that). The main's guild points stay the user's (never on there).
+  if T.role == "alt" then
+    local mark = DIR .. "/gxp_on_" .. T.me .. ".txt"
+    local okF, body = pcall(readfile, mark)
+    if not (okF and type(body) == "string" and body ~= "") then
+      SAB.CFG.GuildXpBuy = true
+      T.g.shopAt = 0
+      T.hk.saveAt = 0
+      pcall(writefile, mark, "GuildXpBuy switched on " .. os.date("!%Y-%m-%d %H:%M") .. " UTC (team v59)")
+      note("TEAM: guild XP buys switched on (saved)")
+    end
+  elseif SAB.CFG.GuildXpBuy == true then
+    SAB.CFG.GuildXpBuy = false -- (the main: never)
+    T.hk.saveAt = 0
+  end
   -- (v56, the user Dec 7: "picnic crate is still being selected to stop on") a crate ticked by hand
   -- once stays in the saved config for good (PicnicCrate from when Picnic was the top rarity): any
   -- crate tick below the best butter's rarity is cleared and the config saved - the best crate is
@@ -2510,10 +2555,8 @@ function T.derbyHooks()
     local ok, e = pcall(T.derbyPull)
     if not ok then note("TEAM DERBY pull error: " .. tostring(e)) T.dp.nextAt = os.clock() + 10 end
   end
-  CF.due = function(...)
-    if T.derbyPullOn() then CF.msg = "campfire skipped: pulling the lever for Derby points" return false end
-    return oCF(...)
-  end
+  -- (v59: the campfire comes first again - the user, Dec 10; CF.due is CHURN's own)
+  CF.due = function(...) return oCF(...) end
   -- (v58) the pets a full alt wears between placements: roll speed first (Derby pulls), then income,
   -- a little luck (the user: "huge whale + some luck or whatever makes most sense"). A full alt has
   -- nothing left to wax, so its luck / wax-speed team bought it nothing. Only for choosing what it
@@ -3043,6 +3086,7 @@ task.spawn(function()
     local SAB = G.SAB
     if SAB and SAB.S and SAB.S.alive and T.role == "alt" and isLimited(LP:GetAttribute("SquishyEquipped")) then
       -- a Limited in hand: the farm stays paused and the one job is taking it to the main
+      T.campFirst = false -- (more important than the campfire)
       SAB.S.running = false
       T.mode = "holding " .. tostring(LP:GetAttribute("SquishyEquipped")) .. " for the main: " .. (T.lim.msg ~= "" and T.lim.msg or "on the way")
       if not T.lim.busy then task.spawn(limitedToMain) end
@@ -3051,6 +3095,9 @@ task.spawn(function()
       local U = SAB.U
       if U and U.alt and U.alt.Visible then pcall(T.paint) end
     elseif SAB and SAB.S and SAB.S.alive then
+      T.campFirst = G.SAB_TEAM_CAMPFIRST ~= false and workspace:FindFirstChild("NightSeats") ~= nil and not T.tr.active
+      if T.campFirst and not T.campNoted then T.campNoted = true note("TEAM: campfire event - everyone to the campfire (+cash for every camper)") end
+      if not T.campFirst then T.campNoted = nil end
       pcall(passState)
       pcall(clanState)
       pcall(claimRanks)
@@ -3058,24 +3105,32 @@ task.spawn(function()
       if not okU then note("TEAM UP error: " .. tostring(errU)) end
       pcall(freebies)
       pcall(popupTick)
-      local okP, errP = pcall(T.petTick)
+      local okP, errP = true, nil
+      if not T.campFirst then okP, errP = pcall(T.petTick) end -- (no new pet trade while the campfire burns)
       if not okP then note("TEAM PETS error: " .. tostring(errP)) end
       pcall(T.crateGate)
       pcall(T.topsGuard)
       local ok, err = pcall(T.role == "main" and mainTick or altTick)
+      if T.campFirst then
+        -- (v59) the ticks above may have switched the campfire off for a job: it waits
+        if not SAB.CFG.Campfire then SAB.CFG.Campfire = true SAB.CF.nextAt = 0 end
+        T.mode = (SAB.CF.seat and SAB.CF.seat() and "at the campfire" or "going to the campfire") .. " (event: +cash for every camper) - " .. tostring(T.mode)
+      end
       pcall(guildShop)
       pcall(guildJoin)
       pcall(T.derbyHooks)
-      if T.derbyPullOn() and SAB.CF and SAB.CF.seat and SAB.CF.seat() then pcall(standUp) end
-      pcall(freeAutoRoll)
-      pcall(T.arUnstick)
+      if not T.campFirst then
+        pcall(freeAutoRoll)
+        pcall(T.arUnstick)
+      end
       pcall(T.housekeep)
       local okA, errA = pcall(T.adventTick)
       if not okA then note("TEAM ADVENT error: " .. tostring(errA)) end
       local okSell, errSell = pcall(T.sellTick)
       if not okSell then note("TEAM PETS sell error: " .. tostring(errSell)) end
       local okG, didG = true, false
-      if ok and T.role == "alt" and not T.tr.active then
+      if T.campFirst then didG = true end -- (v59: passing, guild quests and own rolls wait for the campfire)
+      if ok and T.role == "alt" and not T.tr.active and not didG then
         local okB, didB = pcall(bestPass)
         if not okB then note("TEAM PASS error: " .. tostring(didB)) elseif didB then didG = true end
       end

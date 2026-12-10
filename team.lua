@@ -767,9 +767,27 @@ end
 
 ---------------------------------------------------------------- main: the Sushi feeder
 T.feed = { on = true, target = nil, since = 0, standing = false, wait = {} }
+-- (v62, Dec 10: ten accounts fill two Guild Islands, 2400 studs apart, and the game streams the far
+-- one's characters out - a gift to an account on the other island found no one to give to.) Go to that
+-- player's island first and wait for its character to stream in.
+local okIsl, Islands = pcall(require, RS.Modules.Islands)
+local function streamIn(plr)
+  local th = plr and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+  if th or not plr then return th end
+  local i = tonumber(plr:GetAttribute("Island"))
+  local c = okIsl and type(Islands) == "table" and type(Islands.CENTRES) == "table" and i and Islands.CENTRES[i]
+  local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+  if not (c and hrp) then return nil end
+  pcall(function() LP:RequestStreamAroundAsync(c) end)
+  pcall(function() hrp.CFrame = CFrame.new(c + Vector3.new(0, 8, 0)) end)
+  local t0 = os.clock()
+  repeat task.wait(0.25) th = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") until th or os.clock() - t0 > 5
+  return th
+end
+T.streamIn = streamIn
 local function nearTo(plr)
   local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-  local th = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+  local th = streamIn(plr)
   if not (hrp and th) then return nil end
   hrp.CFrame = th.CFrame * CFrame.new(0, 0, -3)
   return th

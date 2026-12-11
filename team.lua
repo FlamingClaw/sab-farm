@@ -798,7 +798,9 @@ local function streamIn(plr)
   local c = okIsl and type(Islands) == "table" and type(Islands.CENTRES) == "table" and i and Islands.CENTRES[i]
   local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
   if not (c and hrp) then return nil end
-  pcall(function() LP:RequestStreamAroundAsync(c) end)
+  -- (v68, Dec 11: RequestStreamAroundAsync never returned once and held a pet trade at "walking up";
+  -- it is only a hint - the teleport below streams the area in anyway - so it never waits.)
+  task.spawn(function() pcall(function() LP:RequestStreamAroundAsync(c) end) end)
   pcall(function() hrp.CFrame = CFrame.new(c + Vector3.new(0, 8, 0)) end)
   local t0 = os.clock()
   repeat task.wait(0.25) th = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") until th or os.clock() - t0 > 5
@@ -821,7 +823,7 @@ function T.goHome()
   if not okP or not piv then return false end
   local far = (hrp.Position - piv).Magnitude
   if far < 700 then return false end
-  pcall(function() LP:RequestStreamAroundAsync(piv) end)
+  task.spawn(function() pcall(function() LP:RequestStreamAroundAsync(piv) end) end)
   pcall(function() hrp.CFrame = CFrame.new(piv + Vector3.new(0, 8, 0)) end)
   local t0 = os.clock()
   local w

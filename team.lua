@@ -621,8 +621,11 @@ local function altTick()
   -- butter in its stack) - and the best butter itself still comes from the team (asks, passes) and is
   -- waxed first. Off: getgenv().SAB_TEAM_STARTER = false.
   local bp = BESTNAME and SI[BESTNAME] and tonumber(SI[BESTNAME].price) or nil
+  -- (only until its base is bought: a station waxing a cheap butter for hours is a station without the
+  -- best one the team sends - Dec 10 19:00 check)
   T.starter = G.SAB_TEAM_STARTER ~= false and BEST ~= nil and bp ~= nil and not full
     and money() < bp and (tonumber(LP:GetAttribute("IncomePerSecond")) or 0) * 3600 < bp
+    and (tonumber(LP:GetAttribute("WaxStations")) or 0) < (PlotInfo.totalWaxStationCount or 24)
   if T.starter then C.Best = 4 end
   for k in pairs(LIMITED) do Tg[k] = true end
   C.NoWax = full
@@ -3142,6 +3145,22 @@ function T.questSlots()
   Q.rank = (stack == 0 and rare > 0) and (RANK[Cn.rareRar or ""] or #RANKS) or 1
   if os.clock() < Q.at then return false end
   local held = LP:GetAttribute("SquishyEquipped")
+  -- (the slots in use are read from the stack itself - empty ones plus the quest butters in it - so a
+  -- reload of team.lua does not lose them: Dec 10 19:00, two alts were left 14 and 19 short)
+  if not T.starter then
+    Q.at = os.clock() + 30
+    local v0 = esCall("State")
+    local st0 = v0 and v0.state
+    if st0 and type(st0.entries) == "table" then
+      local nb = 0
+      for _, e in ipairs(st0.entries) do if key(e.name) ~= BEST and not e.limited and not LIMITED[key(e.name)] then nb = nb + 1 end end
+      local plain = 0
+      for _, e in ipairs(st0.stored or {}) do if key(e.name) == BEST and (e.glaze or "") == "" and not e.unwaxed then plain = plain + (tonumber(e.count) or 1) end end
+      -- only while best ones wait in storage to come back (else the stack simply is not full yet)
+      Q.stored = math.min(plain, ((tonumber(st0.capacity) or 150) - #st0.entries) + nb)
+      Q.cap = tonumber(st0.capacity)
+    end
+  end
   if Q.want > 0 and T.full and Q.stored < Q.want then
     Q.at = os.clock() + 20
     local v = esCall("State")

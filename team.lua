@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 65 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 66 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -834,6 +834,38 @@ function T.goHome()
   T.home.n = T.home.n + 1
   note(("TEAM: back to my own plot (I was %d studs away)"):format(math.floor(far)))
   return true
+end
+-- (v66, Dec 10 21:00: autofarmcash0's station 23 sits on the top deck (y 105) and was streamed out -
+-- an empty model with no prompt - so CHURN picked it as "free", could not wax there twice and stopped
+-- itself: "waxing FunnelCakeButter failed twice with free stations".) Every 20 s any of my own stations
+-- that is an empty shell is asked to stream in.
+T.ss = { at = 0, n = 0 }
+function T.streamStations()
+  if os.clock() < T.ss.at then return 0 end
+  T.ss.at = os.clock() + 20
+  local SAB = G.SAB
+  local P = SAB and SAB.S and SAB.S.plot
+  local ws = P and P:FindFirstChild("WaxStations")
+  local n = 0
+  for _, w in ipairs(ws and ws:GetChildren() or {}) do
+    if #w:GetDescendants() < 5 then
+      local ok, piv = pcall(function() return w:GetPivot().Position end)
+      if ok and piv then
+        n = n + 1
+        task.spawn(function() pcall(function() LP:RequestStreamAroundAsync(piv) end) end)
+      end
+    end
+  end
+  if n > 0 then
+    T.ss.n = T.ss.n + n
+    local SAB2 = G.SAB
+    -- CHURN stopped itself over one of them: let it try again now
+    if SAB2 and SAB2.S and SAB2.S.capHit and tostring(SAB2.S.capMsg):find("failed twice with free stations", 1, true) then
+      SAB2.S.capAt = -1e9
+      note("TEAM: " .. n .. " station(s) of mine were not loaded - streamed in, CHURN goes on")
+    end
+  end
+  return n
 end
 local function nearTo(plr)
   local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
@@ -3838,6 +3870,7 @@ task.spawn(function()
       if not T.campFirst then
         local okCC, errCC = pcall(T.crateCollect)
         if not okCC then note("TEAM CRATE error: " .. tostring(errCC)) end
+        pcall(T.streamStations)
         local okH, errH = pcall(T.goHome)
         if not okH then note("TEAM HOME error: " .. tostring(errH)) end
         pcall(freeAutoRoll)

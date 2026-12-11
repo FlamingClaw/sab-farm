@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 63 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 64 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -2091,14 +2091,36 @@ local function runTrade(plan)
   T.tr.active, T.tr.role, T.tr.state, T.tr.closed, T.tr.since = true, "main", nil, nil, os.clock()
   local path = DIR .. "/trade_" .. s.name .. ".txt"
   pcall(writefile, path, ("t=%d\ngive=%s\nget=%s\n"):format(os.time(), table.concat(plan.give, ","), table.concat(plan.get, ",")))
+  -- (v64, Dec 10: on the Guild Islands the game only lets you trade a player you stand next to -
+  -- "Walk up to Spiked to trade" - and the main invited Trashgame6o9o from its plot every 30 s for
+  -- hours: each try held T.tr.active 25 s, so its Auto Roll stayed stopped on a butter and its Derby
+  -- points crawled.) Walk up to the alt first (CHURN paused meanwhile), give up at once on a refused
+  -- invite, and an alt that keeps failing waits longer each time (1, 2, 4 .. 10 min).
+  local SAB = SABx()
+  local paused = false
   local function finish(ok, why)
+    if paused and SAB and SAB.S then SAB.S.running = true end
+    paused = false
+    T.tr.fails = T.tr.fails or {}
+    if ok then T.tr.fails[s.name] = nil else
+      local f = (T.tr.fails[s.name] or 0) + 1
+      T.tr.fails[s.name] = f
+      T.tr.skip = T.tr.skip or {}
+      T.tr.skip[s.name] = os.clock() + math.min(600, 60 * 2 ^ (f - 1))
+    end
     if not ok then trReq("cancel") note("TEAM TRADE with " .. s.name .. " stopped: " .. tostring(why)) end
     if T.econ then T.econ.dirty = true end -- (pets moved, or what was planned is stale: work it out again)
     pcall(writefile, path, "")
     T.tr.active, T.tr.role = false, nil
     return ok
   end
-  trReq("invite", s.player)
+  if SAB and SAB.S then SAB.S.running = false paused = true end
+  if seated() then standUp(true) end
+  local th = nearTo(s.player)
+  if not th then return finish(false, "could not reach " .. s.name .. " (streamed out)") end
+  task.wait(0.4)
+  local inv = trReq("invite", s.player)
+  if type(inv) == "table" and inv.ok == false then return finish(false, "the game said: " .. tostring(inv.reason or "no")) end
   local t0 = os.clock()
   while not T.tr.state and os.clock() - t0 < 25 do task.wait(0.3) end
   if not T.tr.state then return finish(false, "no answer to the invite") end
@@ -2181,7 +2203,8 @@ local function petTick()
   for _, x in ipairs(des) do byAlt[x.alt] = byAlt[x.alt] or {} table.insert(byAlt[x.alt], x) end
   local best
   for _, s in ipairs(T.peers()) do
-    if s.role == "alt" and s.fresh and s.player and tostring(s.trading) ~= "true" then
+    if s.role == "alt" and s.fresh and s.player and tostring(s.trading) ~= "true"
+      and os.clock() >= ((T.tr.skip or {})[s.name] or 0) then
       local dmap = {}
       for i, x in ipairs(byAlt[s.name] or {}) do dmap[i] = { alt = s.name, id = x.id } end
       local pl = planTrade(s, mainInv, owed, dmap, mainFull)

@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 67 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 68 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -2162,7 +2162,7 @@ local function runTrade(plan)
   local paused = false
   local function finish(ok, why)
     if paused and SAB and SAB.S then SAB.S.running = true end
-    paused = false
+    paused, T.tr.paused = false, false
     T.tr.fails = T.tr.fails or {}
     if ok then T.tr.fails[s.name] = nil else
       local f = (T.tr.fails[s.name] or 0) + 1
@@ -2176,17 +2176,21 @@ local function runTrade(plan)
     T.tr.active, T.tr.role = false, nil
     return ok
   end
-  if SAB and SAB.S then SAB.S.running = false paused = true end
+  if SAB and SAB.S then SAB.S.running = false paused = true T.tr.paused = true end
+  T.tr.stage = "walking up"
   if seated() then standUp(true) end
   local th = nearTo(s.player)
   if not th then return finish(false, "could not reach " .. s.name .. " (streamed out)") end
   task.wait(0.4)
+  T.tr.stage = "invite"
   local inv = trReq("invite", s.player)
   if type(inv) == "table" and inv.ok == false then return finish(false, "the game said: " .. tostring(inv.reason or "no")) end
   local t0 = os.clock()
   while not T.tr.state and os.clock() - t0 < 25 do task.wait(0.3) end
   if not T.tr.state then return finish(false, "no answer to the invite") end
+  T.tr.stage = "adding"
   for _, id in ipairs(plan.get) do trReq("add", id) task.wait(0.35) end
+  T.tr.stage = "waiting for the alt's side"
   -- wait for the alt's side (up to 25 s), then ready with whatever is in
   t0 = os.clock()
   local st
@@ -2206,6 +2210,7 @@ local function runTrade(plan)
     end
   end
   t0 = os.clock()
+  T.tr.stage = "ready"
   while os.clock() - t0 < 45 and not T.tr.closed do
     st = T.tr.state
     if st and not st.myReady and (st.lockedUntil or 0) <= workspace:GetServerTimeNow() then trReq("ready", true, st.revision) end
@@ -2244,7 +2249,12 @@ local function petTick()
   if not (S0 and S0.FU and S0.PX) then return end
   pcall(petTicks)
   if T.tr.active then
-    if os.clock() - (T.tr.since or 0) > 120 then trReq("cancel") T.tr.active, T.tr.role = false, nil note("TEAM TRADE: gave up a stuck trade") end
+    if os.clock() - (T.tr.since or 0) > 120 then
+      trReq("cancel") T.tr.active, T.tr.role = false, nil
+      if T.tr.paused and S0.S then S0.S.running = true end
+      T.tr.paused = false
+      note("TEAM TRADE: gave up a stuck trade (" .. tostring(T.tr.stage) .. ")")
+    end
     return
   end
   if T.role ~= "main" or not T.pet.auto or os.clock() < T.pet.nextAt then return end
@@ -2281,7 +2291,23 @@ local function petTick()
   end
   if not best then T.pet.msg = mainFull and "the main's pets are full (nothing to hand out)" or "nothing to trade" return end
   T.pet.msg = ("trading with %s (gets %d, gives %d)"):format(best.alt.name, #best.get, #best.give)
-  task.spawn(runTrade, best)
+  -- (v68, Dec 11 03:00: "gave up a stuck trade" every 2 min for hours with no other trade line - a
+  -- trade that died on an error left T.tr.active (and CHURN paused) until the 120 s give-up.)
+  task.spawn(T.runTradeSafe, best)
+end
+function T.runTradeSafe(best)
+    local ok, err = pcall(runTrade, best)
+    if not ok then
+      note("TEAM TRADE error with " .. tostring(best.alt and best.alt.name) .. ": " .. tostring(err):sub(1, 160))
+      pcall(trReq, "cancel")
+      T.tr.active, T.tr.role = false, nil
+      local S1 = SABx()
+      if T.tr.paused and S1 and S1.S then S1.S.running = true end
+      T.tr.paused = false
+      T.tr.skip = T.tr.skip or {}
+      T.tr.skip[best.alt.name] = os.clock() + 300
+    end
+    return ok and err
 end
 T.petTick = petTick
 trListen()

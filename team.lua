@@ -3162,30 +3162,36 @@ function T.questSlots()
     T.fill.at = -1e9
     return n > 0
   end
-  if Q.want == 0 and Q.stored > 0 and not (held and held ~= "") then
+  if Q.stored > Q.want and not (held and held ~= "") then
     Q.at = os.clock() + 30
-    -- the quests are done: the quest butters out, the best ones back
+    -- quests done (or fewer left): as many quest butters out as slots are not needed any more, the best
+    -- ones back (the stack quest's Commons finish in 15 s: their slots come back long before a rare one's)
+    local give = Q.stored - Q.want
     local v = esCall("State")
     local st = v and v.state
     if not st then return false end
+    local out = 0
     for i = #st.entries, 1, -1 do
       local e = st.entries[i]
-      if key(e.name) ~= BEST and not LIMITED[key(e.name)] and not e.limited then esCall("Store", { index = i, name = e.name, glaze = e.glaze or "" }) end
+      if out < give and key(e.name) ~= BEST and not LIMITED[key(e.name)] and not e.limited then
+        local r = esCall("Store", { index = i, name = e.name, glaze = e.glaze or "" })
+        if r and r.ok then out = out + 1 end
+      end
     end
     v = esCall("State")
     st = v and v.state
     if not st then return false end
-    local room = (tonumber(st.capacity) or 150) - #st.entries
+    local room = math.min((tonumber(st.capacity) or 150) - #st.entries, give)
     local back = 0
     for _, e in ipairs(st.stored or {}) do
-      if back < math.min(room, Q.stored) and key(e.name) == BEST and (e.glaze or "") == "" and not e.unwaxed then
-        local amt = math.min(tonumber(e.count) or 1, math.min(room, Q.stored) - back)
+      if back < room and key(e.name) == BEST and (e.glaze or "") == "" and not e.unwaxed then
+        local amt = math.min(tonumber(e.count) or 1, room - back)
         local r = esCall("Place", { index = e.index, name = e.name, glaze = "", unwaxed = false, amount = amt })
         if r and r.ok then back = back + (tonumber(r.placedCount) or amt) end
       end
     end
     Q.stored = math.max(0, Q.stored - back)
-    note(("TEAM QUEST: stack quests done - %d %s back in the stack%s"):format(back, tostring(BESTNAME), Q.stored > 0 and (" (" .. Q.stored .. " still to place)") or ""))
+    if back > 0 then note(("TEAM QUEST: %d %s back in the stack (%d slot(s) still kept for open quests)"):format(back, tostring(BESTNAME), Q.stored)) end
     T.fill.at = -1e9
     return back > 0
   end

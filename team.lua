@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 66 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 67 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -3784,6 +3784,27 @@ function T.freezeStep(answered)
   pcall(function() game:GetService("TeleportService"):Teleport(T.PLACE_MAIN, LP) end)
   return true
 end
+-- (v67, Dec 10 22:10: the main's and Trashgame6o9o's team loops stopped at ~21:14 / 21:39 and never
+-- ticked again - something inside one tick never returned - while the server answered fine.) The loop
+-- stamps T.tickAt every tick and T.stepName before each job; a loop silent for 4 min (the server
+-- answering) loads team.lua again from the branch: the new copy runs its own loop, the stuck one ends
+-- itself if it ever wakes (G.SAB_TEAM is no longer it).
+T.tickAt, T.stepName = os.clock(), "start"
+T.TEAM_URL = "https://raw.githubusercontent.com/FlamingClaw/sab-farm/dev/team.lua"
+function T.stallStep()
+  local quiet = os.clock() - (T.tickAt or os.clock())
+  if quiet < 240 or G.SAB_TEAM_UNFREEZE == false then return false end
+  if os.clock() - (T.fz.reloadAt or -1e9) < 600 then return false end
+  T.fz.reloadAt = os.clock()
+  note(("TEAM: my loop has been stuck in %s for %d s - loading team.lua again"):format(tostring(T.stepName), math.floor(quiet)))
+  pcall(writefile, DIR .. "/stall_" .. T.me .. ".txt", ("t=%d\nstep=%s\nquiet=%d\n"):format(os.time(), tostring(T.stepName), math.floor(quiet)))
+  local ok, src = pcall(function() return game:HttpGet(T.TEAM_URL .. "?t=" .. math.floor(os.time())) end)
+  if not (ok and type(src) == "string" and #src > 1000) then note("TEAM: could not fetch team.lua") return false end
+  local f = loadstring(src)
+  if not f then note("TEAM: team.lua did not compile") return false end
+  task.spawn(f)
+  return true
+end
 -- after a frozen rejoin: on to the guild's Islands (true = the game said it is sending us)
 function T.islandsBack()
   local ok, body = pcall(readfile, fzMark())
@@ -3821,6 +3842,7 @@ function T.watchdog()
     local t0 = os.clock()
     while not done and os.clock() - t0 < 30 do task.wait(0.5) end
     if T.alive and G.SAB_TEAM == T then pcall(T.freezeStep, done) end
+    if T.alive and G.SAB_TEAM == T and done then pcall(T.stallStep) end
   end
 end
 
@@ -3836,7 +3858,9 @@ task.spawn(function()
       SAB.S.running = false
       T.mode = "holding " .. tostring(LP:GetAttribute("SquishyEquipped")) .. " for the main: " .. (T.lim.msg ~= "" and T.lim.msg or "on the way")
       if not T.lim.busy then task.spawn(limitedToMain) end
+      T.stepName = "writeMe"
       pcall(writeMe)
+      T.stepName = "popupTick"
       pcall(popupTick)
       local U = SAB.U
       if U and U.alt and U.alt.Visible then pcall(T.paint) end
@@ -3844,77 +3868,107 @@ task.spawn(function()
       T.campFirst = G.SAB_TEAM_CAMPFIRST ~= false and workspace:FindFirstChild("NightSeats") ~= nil and not T.tr.active
       if T.campFirst and not T.campNoted then T.campNoted = true note("TEAM: campfire event - everyone to the campfire (+cash for every camper)") end
       if not T.campFirst then T.campNoted = nil end
+      T.stepName = "passState"
       pcall(passState)
+      T.stepName = "clanState"
       pcall(clanState)
+      T.stepName = "claimRanks"
       pcall(claimRanks)
+      T.stepName = "upgrades"
       local okU, errU = pcall(upgrades)
       if not okU then note("TEAM UP error: " .. tostring(errU)) end
+      T.stepName = "freebies"
       pcall(freebies)
+      T.stepName = "popupTick"
       pcall(popupTick)
       local okP, errP = true, nil
       if not T.campFirst then okP, errP = pcall(T.petTick) end -- (no new pet trade while the campfire burns)
       if not okP then note("TEAM PETS error: " .. tostring(errP)) end
+      T.stepName = "T.crateGate"
       pcall(T.crateGate)
+      T.stepName = "T.topsGuard"
       pcall(T.topsGuard)
+      T.stepName = "T.role"
       local ok, err = pcall(T.role == "main" and mainTick or altTick)
       if T.campFirst then
         -- (v59) the ticks above may have switched the campfire off for a job: it waits
         if not SAB.CFG.Campfire then SAB.CFG.Campfire = true SAB.CF.nextAt = 0 end
         T.mode = (SAB.CF.seat and SAB.CF.seat() and "at the campfire" or "going to the campfire") .. " (event: +cash for every camper) - " .. tostring(T.mode)
       end
+      T.stepName = "T.guildBank"
       local okBk, errBk = pcall(T.guildBank)
       if not okBk then note("TEAM GUILD BANK error: " .. tostring(errBk)) end
+      T.stepName = "guildShop"
       pcall(guildShop)
+      T.stepName = "guildJoin"
       pcall(guildJoin)
+      T.stepName = "T.derbyHooks"
       pcall(T.derbyHooks)
       if not T.campFirst then
+        T.stepName = "T.crateCollect"
         local okCC, errCC = pcall(T.crateCollect)
         if not okCC then note("TEAM CRATE error: " .. tostring(errCC)) end
+        T.stepName = "T.streamStations"
         pcall(T.streamStations)
+        T.stepName = "T.goHome"
         local okH, errH = pcall(T.goHome)
         if not okH then note("TEAM HOME error: " .. tostring(errH)) end
+        T.stepName = "freeAutoRoll"
         pcall(freeAutoRoll)
+        T.stepName = "T.arUnstick"
         pcall(T.arUnstick)
       end
+      T.stepName = "T.housekeep"
       pcall(T.housekeep)
+      T.stepName = "T.adventTick"
       local okA, errA = pcall(T.adventTick)
       if not okA then note("TEAM ADVENT error: " .. tostring(errA)) end
+      T.stepName = "T.sellTick"
       local okSell, errSell = pcall(T.sellTick)
       if not okSell then note("TEAM PETS sell error: " .. tostring(errSell)) end
+      T.stepName = "T.exoPurge"
       local okPu, errPu = pcall(T.exoPurge)
       if not okPu then note("TEAM PETS exotic removal error: " .. tostring(errPu)) end
       local okG, didG = true, false
       if T.campFirst then didG = true end -- (v59: passing, guild quests and own rolls wait for the campfire)
       if ok and T.role == "alt" and not T.tr.active and not didG then
+        T.stepName = "T.askTick"
         local okK, didK = pcall(T.askTick) -- (v60: an ask for the best butter before passing it on)
         if not okK then note("TEAM ASK error: " .. tostring(didK)) elseif didK then didG = true end
       end
       if ok and T.role == "alt" and not T.tr.active and not didG then
+        T.stepName = "T.questSlots"
         local okQ, didQ = pcall(T.questSlots)
         if not okQ then note("TEAM QUEST error: " .. tostring(didQ)) elseif didQ then didG = true end
       end
       if ok and T.role == "alt" and not T.tr.active and not didG then
+        T.stepName = "bestPass"
         local okB, didB = pcall(bestPass)
         if not okB then note("TEAM PASS error: " .. tostring(didB)) elseif didB then didG = true end
       end
       if ok and T.role == "alt" and not T.tr.active and not didG then
+        T.stepName = "guildTick"
         okG, didG = pcall(guildTick)
         if not okG then note("TEAM GUILD error: " .. tostring(didG)) didG = false end
       end
       if ok and T.role == "alt" and not T.tr.active and not didG then
+        T.stepName = "cascadeTick"
         local okC, errC = pcall(cascadeTick)
         if not okC then note("TEAM GIVE error: " .. tostring(errC)) end
         if okC and not errC then
+          T.stepName = "selfRoll"
           local okS, errS = pcall(selfRoll)
           if not okS then note("TEAM ROLL error: " .. tostring(errS)) end
         end
       end
       if not ok then note("TEAM error: " .. tostring(err)) end
+      T.stepName = "writeMe"
       local okW, errW = pcall(writeMe)
       if not okW and T.lastWriteErr ~= tostring(errW) then T.lastWriteErr = tostring(errW) note("TEAM status write error: " .. T.lastWriteErr) end
       local U = SAB.U
       if U and U.alt and (U.alt.Visible or not T.ui.built) then pcall(T.paint) end
     end
+    T.tickAt, T.stepName = os.clock(), "wait"
     task.wait(T.role == "main" and 4 or 6)
   end
 end)

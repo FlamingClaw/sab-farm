@@ -805,6 +805,36 @@ local function streamIn(plr)
   return th
 end
 T.streamIn = streamIn
+-- (v64, Dec 10: PINKY, LG, FY2 and the two Trashgames gave Funnel Cakes to the new alts on island 2,
+-- stayed there, and their own lever streamed out - CHURN found no lever and their Derby pulls stopped
+-- at 0 a minute.) Anyone more than 700 studs from its own plot goes back to it (the islands are 2400
+-- apart), and waits for its lever to stream in.
+T.home = { at = 0, n = 0 }
+function T.goHome()
+  if os.clock() < T.home.at or T.tr.active or T.campFirst then return false end
+  T.home.at = os.clock() + 4
+  local SAB = G.SAB
+  local P = SAB and SAB.S and SAB.S.plot
+  local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+  if not (P and P.Parent and hrp) then return false end
+  local okP, piv = pcall(function() return P:GetPivot().Position end)
+  if not okP or not piv then return false end
+  local far = (hrp.Position - piv).Magnitude
+  if far < 700 then return false end
+  pcall(function() LP:RequestStreamAroundAsync(piv) end)
+  pcall(function() hrp.CFrame = CFrame.new(piv + Vector3.new(0, 8, 0)) end)
+  local t0 = os.clock()
+  local w
+  repeat
+    task.wait(0.25)
+    local lv = P:FindFirstChild("Lever")
+    w = lv and lv:FindFirstChild("Wheel")
+  until (w and w:IsA("BasePart")) or os.clock() - t0 > 5
+  if w and w:IsA("BasePart") then pcall(function() hrp.CFrame = w.CFrame * CFrame.new(0, 0, -4) end) end
+  T.home.n = T.home.n + 1
+  note(("TEAM: back to my own plot (I was %d studs away)"):format(math.floor(far)))
+  return true
+end
 local function nearTo(plr)
   local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
   local th = streamIn(plr)
@@ -3730,6 +3760,8 @@ task.spawn(function()
       if not T.campFirst then
         local okCC, errCC = pcall(T.crateCollect)
         if not okCC then note("TEAM CRATE error: " .. tostring(errCC)) end
+        local okH, errH = pcall(T.goHome)
+        if not okH then note("TEAM HOME error: " .. tostring(errH)) end
         pcall(freeAutoRoll)
         pcall(T.arUnstick)
       end

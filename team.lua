@@ -37,9 +37,11 @@ local function key(n) return (tostring(n):lower():gsub("butter$", "")) end
 -- (the Nov 28 update renamed Dotonbori to Night Market - Sushi, Ramen, ... - and added Bakery above it)
 local GOOD_RAR = { Bakery = true, ["Night Market"] = true, Dotonbori = true, Picnic = true }
 local ALL, GOOD = {}, {}
+local FULLNAME = {} -- (v62) key -> SquishyInfo name
 for n, v in pairs(SI) do
   if type(v) == "table" and v.rarity ~= "Limited" then
     ALL[key(n)] = true
+    FULLNAME[key(n)] = n
     if GOOD_RAR[v.rarity] then GOOD[key(n)] = true end
   end
 end
@@ -465,6 +467,11 @@ local function clanState()
         -- "Give someone a Sugar Rush butter or rarer": only a butter that rare counts (kept apart as giveRare)
         local rr = kind == "give" and tostring(x.desc or ""):match("a (.-) butter or rarer")
         if rr and RANK[rr] then Cn.giveRar, kind = rr, "giveRare" end
+        -- (v62) "Stack 5 Night Market butters or rarer": the rarity a rare quest needs (else the top one)
+        if kind == "rare" then
+          local q = tostring(x.desc or ""):match("[Ss]tack %d+ (.-) butters? or rarer")
+          Cn.rareRar = (q and RANK[q]) and q or RANKS[#RANKS]
+        end
         Cn.left[kind] = math.max(Cn.left[kind] or 0, math.max(1, (tonumber(x.goal) or 1) - (tonumber(x.progress) or 0)))
         Cn.texts[#Cn.texts + 1] = ("%s %d/%d"):format(tostring(x.desc or x.text or kind), tonumber(x.progress) or 0, tonumber(x.goal) or 0)
       end
@@ -524,7 +531,8 @@ local function altTick()
   end
   fillWatch(held)
   local F = (T.bestOnly and BEST and T.bestFill) and T.bestFill() or nil
-  local full = F ~= nil and F.at > -1e9 and F.best >= F.cap
+  -- (v62: the best ones stored for a stack quest's slots still count - T.questSlots)
+  local full = F ~= nil and F.at > -1e9 and F.best + (T.qs and T.qs.stored or 0) >= F.cap
   T.full = full
   -- (v47, the user Dec 5: while the main's wax pause runs nobody can take the best butter, and an alt
   -- holding one (or waiting on one on its pad) stops rolling - its Derby points stall. So a full alt
@@ -625,6 +633,15 @@ local function altTick()
     for k in pairs(need) do if k ~= BEST then W[k] = true end end
     for k in pairs(SAB.IX and SAB.IX.need or {}) do if ALL[k] and k ~= BEST then W[k] = true end end
     if T.glazeHere and not T.askBest then W[BEST] = true end
+    -- (v62) a stack / rare guild quest with slots made for it: the butters that count are bought and waxed
+    if T.qs and T.qs.stored > 0 and T.qs.want > 0 then
+      local need = T.qs.rank or 1
+      for k in pairs(ALL) do
+        local nm = FULLNAME and FULLNAME[k]
+        local r = nm and SI[nm] and SI[nm].rarity
+        if r and RANK[r] and RANK[r] >= need and not LIMITED[k] then Tg[k] = true W[k] = true end
+      end
+    end
     C.WaxOk = W
   elseif T.bestOnly then
     C.WaxOk = nil
@@ -3102,6 +3119,78 @@ function T.crateCollect()
     got and " (it was holding up the Auto Roll)" or ""))
   return got ~= nil
 end
+-- (v62, Dec 10 guild quest check: every full alt's "Add 20 butters to your stack" / "Stack 5 Night Market
+-- butters or rarer" stayed at 0 - a stack full of the best takes no new butter, and moving one out of the
+-- stack and back does not count (tried live). Those are 2 of the 6 daily quests: their Guild Points and
+-- guild XP.) A full alt with such a quest open moves as many plain best butters to its storage as the
+-- quests still need (20 at most), waxes butters that count into the free slots (the cheapest rarity that
+-- counts: a Common waxes in 15 s), and once the quests are done stores those again and puts its best
+-- ones back from storage - its income is back where it was. Off: getgenv().SAB_TEAM_QUESTSLOTS = false.
+T.qs = { stored = 0, want = 0, rank = 1, at = 0 }
+local function esCall(what, arg)
+  local r = RS.Remotes:FindFirstChild("EditStack")
+  if not r then return nil end
+  local ok, v = pcall(function() return r:InvokeServer(what, arg) end)
+  return ok and type(v) == "table" and v or nil
+end
+function T.questSlots()
+  local Q = T.qs
+  if T.role ~= "alt" or not T.bestOnly or not BEST or T.campFirst or T.tr.active or G.SAB_TEAM_QUESTSLOTS == false then return false end
+  local Cn = T.clan
+  local stack, rare = Cn.inClan and (Cn.left.stack or 0) or 0, Cn.inClan and (Cn.left.rare or 0) or 0
+  Q.want = math.min(20, stack + rare)
+  Q.rank = (stack == 0 and rare > 0) and (RANK[Cn.rareRar or ""] or #RANKS) or 1
+  if os.clock() < Q.at then return false end
+  local held = LP:GetAttribute("SquishyEquipped")
+  if Q.want > 0 and T.full and Q.stored < Q.want then
+    Q.at = os.clock() + 20
+    local v = esCall("State")
+    local st = v and v.state
+    if not st then return false end
+    local idx = {}
+    for i = #st.entries, 1, -1 do
+      local e = st.entries[i]
+      if key(e.name) == BEST and (e.glaze or "") == "" and #idx < Q.want - Q.stored then idx[#idx + 1] = i end
+    end
+    local n = 0
+    for _, i in ipairs(idx) do -- (highest first: the lower indices do not move)
+      local r = esCall("Store", { index = i, name = st.entries[i].name, glaze = "" })
+      if r and r.ok then n = n + 1 end
+    end
+    Q.stored = Q.stored + n
+    if n > 0 then note(("TEAM QUEST: %d %s moved to storage - %d slot(s) for the guild's stack quests"):format(n, tostring(BESTNAME), Q.stored)) end
+    T.fill.at = -1e9
+    return n > 0
+  end
+  if Q.want == 0 and Q.stored > 0 and not (held and held ~= "") then
+    Q.at = os.clock() + 30
+    -- the quests are done: the quest butters out, the best ones back
+    local v = esCall("State")
+    local st = v and v.state
+    if not st then return false end
+    for i = #st.entries, 1, -1 do
+      local e = st.entries[i]
+      if key(e.name) ~= BEST and not LIMITED[key(e.name)] and not e.limited then esCall("Store", { index = i, name = e.name, glaze = e.glaze or "" }) end
+    end
+    v = esCall("State")
+    st = v and v.state
+    if not st then return false end
+    local room = (tonumber(st.capacity) or 150) - #st.entries
+    local back = 0
+    for _, e in ipairs(st.stored or {}) do
+      if back < math.min(room, Q.stored) and key(e.name) == BEST and (e.glaze or "") == "" and not e.unwaxed then
+        local amt = math.min(tonumber(e.count) or 1, math.min(room, Q.stored) - back)
+        local r = esCall("Place", { index = e.index, name = e.name, glaze = "", unwaxed = false, amount = amt })
+        if r and r.ok then back = back + (tonumber(r.placedCount) or amt) end
+      end
+    end
+    Q.stored = math.max(0, Q.stored - back)
+    note(("TEAM QUEST: stack quests done - %d %s back in the stack%s"):format(back, tostring(BESTNAME), Q.stored > 0 and (" (" .. Q.stored .. " still to place)") or ""))
+    T.fill.at = -1e9
+    return back > 0
+  end
+  return false
+end
 local function cascadeTick()
   -- (best only: no junk is handed around for cash)
   if T.role ~= "alt" or not T.up.max or T.bestOnly then return false end
@@ -3610,6 +3699,10 @@ task.spawn(function()
       if ok and T.role == "alt" and not T.tr.active and not didG then
         local okK, didK = pcall(T.askTick) -- (v60: an ask for the best butter before passing it on)
         if not okK then note("TEAM ASK error: " .. tostring(didK)) elseif didK then didG = true end
+      end
+      if ok and T.role == "alt" and not T.tr.active and not didG then
+        local okQ, didQ = pcall(T.questSlots)
+        if not okQ then note("TEAM QUEST error: " .. tostring(didQ)) elseif didQ then didG = true end
       end
       if ok and T.role == "alt" and not T.tr.active and not didG then
         local okB, didB = pcall(bestPass)

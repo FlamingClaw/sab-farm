@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 62 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 63 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -2314,7 +2314,8 @@ function T.housekeep()
   -- (v59, the user Dec 10: "re-enable the guild exp upgrade auto buy by the alts only") switched on once
   -- per alt and saved (SAB/team/gxp_on_<name>.txt remembers it was done: the GUILD XP BUYS switch is
   -- the user's again after that). The main's guild points stay the user's (never on there).
-  if T.role == "alt" then
+  -- (v63: the main too - the user Dec 10 19:09, "use the mains guild points as u see fit")
+  if T.role == "alt" or T.role == "main" then
     local mark = DIR .. "/gxp_on_" .. T.me .. ".txt"
     local okF, body = pcall(readfile, mark)
     if not (okF and type(body) == "string" and body ~= "") then
@@ -2324,9 +2325,6 @@ function T.housekeep()
       pcall(writefile, mark, "GuildXpBuy switched on " .. os.date("!%Y-%m-%d %H:%M") .. " UTC (team v59)")
       note("TEAM: guild XP buys switched on (saved)")
     end
-  elseif SAB.CFG.GuildXpBuy == true then
-    SAB.CFG.GuildXpBuy = false -- (the main: never)
-    T.hk.saveAt = 0
   end
   -- (v56, the user Dec 7: "picnic crate is still being selected to stop on") a crate ticked by hand
   -- once stays in the saved config for good (PicnicCrate from when Picnic was the top rarity): any
@@ -3409,7 +3407,8 @@ end
 -- "wax" / "luck" / "glaze" (those perks), "income", "potion", "finish", "party" (party perks), or an exact
 -- item id ("xp1000"). Set it with getgenv().SAB_TEAM_SHOP = { o_oFlame3 = {...}, alt = {...}, Name = {...} }
 -- before team.lua, or a file SAB/team/shop_<Name>.txt with the words comma-separated ("none" = nothing).
-T.SHOP_DEFAULT = { alt = { "xp" }, main = {} }
+-- (v63, the user Dec 10 19:09: "U can use the mains guild points as u see fit" - the main too)
+T.SHOP_DEFAULT = { alt = { "xp" }, main = { "xp" } }
 local function shopChoice()
   local ok, body = pcall(readfile, DIR .. "/shop_" .. T.me .. ".txt")
   if ok and type(body) == "string" and body:match("%S") then
@@ -3449,8 +3448,8 @@ T.shopWants = shopWants
 -- 12000 + 24000 points by then: the points are the short side. So every alt donates its Guild Points
 -- while the bank holds less than what the guild can buy by its next level (T.bankNeed), and buys XP
 -- gifts with them only when the bank is ahead. The Captain buys in the order Money, Wax, Glaze, Luck as
--- soon as a level and the bank allow; Islands only when the members would not fit. The main's own Guild
--- Points stay the user's (never donated). Off: getgenv().SAB_TEAM_GUILDBANK = false.
+-- soon as a level and the bank allow; Islands only when the members would not fit. (v63: the main's own
+-- Guild Points too - the user Dec 10 19:09.) Off: getgenv().SAB_TEAM_GUILDBANK = false.
 T.BANK_ORDER = { "money", "wax", "glaze", "luck" }
 T.bankT = { at = 0, donated = 0, bought = 0, msg = "" }
 local TRACK_COSTS, TRACK_GATES = { 3000, 6000, 12000, 24000, 48000 }, { 4, 8, 12, 16, 20 }
@@ -3504,9 +3503,8 @@ function T.guildBank()
       end
     end
   end
-  -- the alts: points into the bank while it is behind
+  -- every account (the main too since v63): points into the bank while it is behind
   T.bankDonating = false
-  if T.role ~= "alt" then return end
   local need = T.bankNeed(Cn)
   local pts = tonumber(Cn.points) or 0
   T.bankT.msg = ("bank %d / %d for the next upgrades (guild lv%d)"):format(bank, need, L)

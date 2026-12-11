@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 64 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 65 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -3715,9 +3715,87 @@ local function popupTick()
 end
 T.popupTick = popupTick
 
+---------------------------------------------------------------- a frozen client rejoins by itself
+-- (v65, the user Dec 10 20:26: "add the frozen feature". Trashgame6o9o and trashgame6o9 each sat in a
+-- dead server: every RemoteFunction hung for good, the team loop blocked on its first call, the lever
+-- never streamed in. Brought back from the bridge by Teleport to the game, then the Guild menu's "Go to
+-- your Islands" - ClanRequest "guildServerGo"; the Islands job itself can't be joined directly.)
+-- A thread of its own (the loop is what hangs): every 60 s one ClanRequest "state" with 30 s to answer;
+-- 3 misses in a row (~3-4 min) = frozen -> a marker file, then Teleport to the game. After that rejoin
+-- (marker < 20 min old) a public server sends it on to the guild's Islands; an account the user puts in a
+-- public server himself has no marker and stays. Never with a Limited in hand (that waits for the user).
+-- Off: getgenv().SAB_TEAM_UNFREEZE = false.
+T.PLACE_MAIN, T.PLACE_ISLANDS = 80959592833753, 97201694246494
+T.fz = { miss = 0, tries = 0, lastTry = -1e9, msg = "" }
+local function fzMark() return DIR .. "/goislands_" .. T.me .. ".txt" end
+function T.freezeStep(answered)
+  local F = T.fz
+  if answered then
+    if F.miss > 0 then note("TEAM: the server answers again") end
+    F.miss, F.msg = 0, ""
+    return false
+  end
+  F.miss = F.miss + 1
+  F.msg = ("the server did not answer (%d of 3)"):format(F.miss)
+  note("TEAM FROZEN? " .. F.msg)
+  if F.miss < 3 or G.SAB_TEAM_UNFREEZE == false then return false end
+  if isLimited(LP:GetAttribute("SquishyEquipped")) then
+    F.msg = "frozen with a Limited in hand - not rejoining (the user)"
+    note("TEAM FROZEN: holding a Limited - not rejoining")
+    return false
+  end
+  if os.clock() - F.lastTry < 120 then return false end
+  F.lastTry, F.tries = os.clock(), F.tries + 1
+  pcall(writefile, fzMark(), "t=" .. os.time())
+  F.msg = "frozen - rejoining the game, then back to the guild's Islands"
+  note("TEAM FROZEN: rejoining the game (then back to the guild's Islands)")
+  pcall(function() game:GetService("TeleportService"):Teleport(T.PLACE_MAIN, LP) end)
+  return true
+end
+-- after a frozen rejoin: on to the guild's Islands (true = the game said it is sending us)
+function T.islandsBack()
+  local ok, body = pcall(readfile, fzMark())
+  local t = ok and tonumber(tostring(body):match("t=(%d+)"))
+  if not t then return false end
+  if os.time() - t > 1200 then pcall(writefile, fzMark(), "") return false end
+  if game.PlaceId == T.PLACE_ISLANDS then
+    pcall(writefile, fzMark(), "")
+    note("TEAM: back in the guild's Islands after a rejoin")
+    return false
+  end
+  local okR, res = pcall(function() return RS.Remotes.ClanRequest:InvokeServer("guildServerGo") end)
+  local went = okR and type(res) == "table" and res.ok == true
+  note("TEAM: after a rejoin, to the guild's Islands: " .. tostring(type(res) == "table" and (res.text or res.reason) or res))
+  return went
+end
+function T.watchdog()
+  if G.SAB_TEAM_UNFREEZE == false then return end
+  task.wait(20)
+  for _ = 1, 4 do
+    if not (T.alive and G.SAB_TEAM == T) then return end
+    local ok, went = pcall(T.islandsBack)
+    if ok and went then break end
+    local ok2, body = pcall(readfile, fzMark())
+    if not (ok2 and tostring(body):find("t=", 1, true)) then break end
+    task.wait(30)
+  end
+  while T.alive and G.SAB_TEAM == T and G.SAB_TEAM_UNFREEZE ~= false do
+    task.wait(60)
+    local done = false
+    task.spawn(function()
+      pcall(function() return RS.Remotes.ClanRequest:InvokeServer("state") end)
+      done = true
+    end)
+    local t0 = os.clock()
+    while not done and os.clock() - t0 < 30 do task.wait(0.5) end
+    if T.alive and G.SAB_TEAM == T then pcall(T.freezeStep, done) end
+  end
+end
+
 ---------------------------------------------------------------- loop
 task.spawn(function()
   note("TEAM v" .. T.version .. ": " .. T.me .. " as " .. T.role)
+  task.spawn(T.watchdog)
   while T.alive and G.SAB_TEAM == T do
     local SAB = G.SAB
     if SAB and SAB.S and SAB.S.alive and T.role == "alt" and isLimited(LP:GetAttribute("SquishyEquipped")) then

@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 70 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 71 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -3816,6 +3816,60 @@ function T.showerLoop()
   end
 end
 
+---------------------------------------------------------------- admin abuse server goals
+-- (v71, the user Dec 12 13:11 "Yeah do it for server goals": the admin show opens a server goal -
+-- "buy, grab or wax butters: N together" in ~2.5 min for x1.5 roll luck / x2.5 money / x2 wax speed for
+-- everyone (RS.AdminShow GoalOpen/GoalCount/GoalTarget/GoalUntil). The first was missed 7/30; with
+-- every account buying what lands on its pad and selling it at once the next two filled in 40 s and
+-- 12 s.) Only while a goal is open and short: buy the pad butter, sell it at once unless it is a Limited,
+-- of the best tier (T.TIER), a Carnival one or still missing from the index. Off: SAB_TEAM_GOALS = false.
+T.goal = { n = 0 }
+local KEEP_RAR = { ["Limited"] = true, Carnival = true }
+function T.goalKeep(n)
+  if not n or n == "" then return true end
+  if isLimited(n) then return true end
+  local k = key(n)
+  if k == BEST or T.TIER[k] or GOOD[k] then return true end
+  local SAB = G.SAB
+  if SAB and SAB.IX and SAB.IX.want and SAB.IX.want(n) then return true end
+  local e = SI[FULLNAME[k] or n]
+  if type(e) ~= "table" then return true end
+  if KEEP_RAR[e.rarity] or e.rarity == BESTRAR then return true end
+  return false
+end
+function T.goalStep()
+  local AS = RS:FindFirstChild("AdminShow")
+  if not AS or G.SAB_TEAM_GOALS == false or T.tr.active then return false end
+  if AS:GetAttribute("GoalOpen") ~= true then return false end
+  if (AS:GetAttribute("GoalCount") or 0) >= (AS:GetAttribute("GoalTarget") or 1) then return false end
+  if (AS:GetAttribute("GoalUntil") or 0) <= workspace:GetServerTimeNow() then return false end
+  local h = LP:GetAttribute("SquishyEquipped")
+  if h ~= nil and h ~= "" then
+    if T.goalKeep(h) then return false end
+    pcall(function() RS.Remotes.SellSquishy:FireServer() end)
+    return true
+  end
+  local SAB = G.SAB
+  local P = SAB and SAB.S and SAB.S.plot
+  local ph = P and P:FindFirstChild("RolledSquishyPlaceHolder")
+  local a = ph and ph:FindFirstChild("BuyPromptAttachment")
+  local bp = (a and a:FindFirstChild("BuyPrompt")) or (ph and ph:FindFirstChild("BuyPrompt", true))
+  local pn = T.padName and T.padName()
+  if not (bp and bp.Enabled and pn) or isLimited(pn) or tostring(pn):find("Crate") then return false end
+  local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+  local wp = a and a.WorldPosition
+  if hrp and wp and (hrp.Position - wp).Magnitude > 8 then pcall(function() hrp.CFrame = CFrame.new(wp + Vector3.new(0, 3, 3)) end) task.wait(0.15) end
+  pcall(fireproximityprompt, bp)
+  T.goal.n = T.goal.n + 1
+  return true
+end
+function T.goalLoop()
+  while T.alive and G.SAB_TEAM == T do
+    local ok, did = pcall(T.goalStep)
+    task.wait((ok and did) and 0.35 or 1)
+  end
+end
+
 ---------------------------------------------------------------- a frozen client rejoins by itself
 -- (v65, the user Dec 10 20:26: "add the frozen feature". Trashgame6o9o and trashgame6o9 each sat in a
 -- dead server: every RemoteFunction hung for good, the team loop blocked on its first call, the lever
@@ -3920,6 +3974,7 @@ task.spawn(function()
   note("TEAM v" .. T.version .. ": " .. T.me .. " as " .. T.role)
   task.spawn(T.watchdog)
   task.spawn(T.showerLoop)
+  task.spawn(T.goalLoop)
   while T.alive and G.SAB_TEAM == T do
     local SAB = G.SAB
     if SAB and SAB.S and SAB.S.alive and T.role == "alt" and isLimited(LP:GetAttribute("SquishyEquipped")) then

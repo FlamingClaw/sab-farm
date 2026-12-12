@@ -1168,9 +1168,8 @@ end
 T.bestPass = bestPass
 -- (v75, same day: 8 of 9 alts stood holding a Mooncake / Guava / Kiwi with all 24 stations busy on
 -- 9.5 h waxes - and Derby pulls need empty hands, so they pulled 0 a minute.) Held with no free station
--- for a minute: the best butter goes to an account that has a station for it (the main first); another
--- butter to an alt with a free station that takes it, and after 5 min with none it is sold (never a
--- Limited or one this account's index still misses). Off: getgenv().SAB_TEAM_HELDSELL = false (only passes).
+-- for a minute: the best butter goes to the main if it has a station free; another butter is sold
+-- after 5 min (never a Limited or one this account's index still misses). Off: getgenv().SAB_TEAM_HELDSELL = false (only passes).
 T.hu = { since = nil, name = nil, sold = 0, passed = 0 }
 function T.heldUnstick()
   if T.role ~= "alt" or T.tr.active or T.campFirst then T.hu.since = nil return false end
@@ -1181,7 +1180,15 @@ function T.heldUnstick()
   local age = os.clock() - T.hu.since
   if age < 60 or os.clock() < (T.feed.globalWait or 0) or os.clock() < (T.hu.at or 0) then return false end
   T.hu.at = os.clock() + 4
-  local to = (k == BEST) and bestTaker() or pickAlt(k)
+  -- (v75b: passing to an alt went round in circles - their published free stations lag behind - so
+  -- only the best butter, and only to the main with a station free)
+  local to
+  if k == BEST then
+    for _, s2 in ipairs(T.peers()) do
+      if s2.fresh and s2.player and s2.role == "main" and (s2.holding == nil or s2.holding == "") and (s2.free or 0) > 0
+        and tostring(s2.trading) ~= "true" and os.clock() >= (T.feed.wait[s2.name] or 0) then to = s2 end
+    end
+  end
   if to then
     if give(to) then
       T.hu.passed = T.hu.passed + 1

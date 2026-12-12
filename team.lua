@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 69 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 70 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -82,8 +82,24 @@ for n, v in pairs(SI) do
 end
 T.BEST, T.BESTNAME = BEST, BESTNAME
 if T.bestOnly and BEST then for k in pairs(GOOD) do GOOD[k] = nil end GOOD[BEST] = true end
+-- (v70, Dec 12: the Cat Cafe update - Mooncake 1.95e21/s is the best, but Fruit Pop, Guava, Panna Cotta
+-- and Kiwi earn 3x-25x a Funnel Cake, the old best that fills every stack; best-only had an alt SELL a
+-- grabbed Guava during the admin abuse.) Every rollable butter of the best's own rarity is kept, waxed
+-- and passed on like the best (the Mooncake still first); the old tier only for the index.
+-- getgenv().SAB_TEAM_BESTTIER = false: the best alone.
+local BESTRAR = BESTNAME and type(SI[BESTNAME]) == "table" and SI[BESTNAME].rarity or nil
+T.BESTRAR = BESTRAR
+T.TIER = {}
+if T.bestOnly and BEST and BESTRAR and G.SAB_TEAM_BESTTIER ~= false then
+  for n, v in pairs(SI) do
+    if type(v) == "table" and v.rarity == BESTRAR and not v.incomeType and not v.hiddenAfter and (not ROLLABLE or ROLLABLE[n]) then
+      T.TIER[key(n)] = true
+      GOOD[key(n)] = true
+    end
+  end
+end
 local TOP = {}
-if T.bestOnly and BEST then TOP[BEST] = true else
+if T.bestOnly and BEST then TOP[BEST] = true for k in pairs(T.TIER) do TOP[k] = true end else
   TOP.sushi = true
   for k, v in pairs(INC) do if SUSHIINC > 0 and v >= SUSHIINC then TOP[k] = true end end
 end

@@ -3844,9 +3844,15 @@ function T.elfTick()
   local ok, a, st = pcall(function() return r:InvokeServer("state") end)
   if not (ok and type(st) == "table") or st.on == false then T.elf.cur = nil return T.elf end
   if not st.started and not st.finished then
-    local okS, a2 = pcall(function() return r:InvokeServer("start") end)
-    note("TEAM ELF JOBS: started" .. ((okS and a2) and "" or " (no)"))
-    T.elf.at = os.clock() - 110
+    local okS, a2, b2 = pcall(function() return r:InvokeServer("start") end)
+    if okS and a2 then
+      note("TEAM ELF JOBS: started")
+      T.elf.at = os.clock() - 110
+    else
+      T.elf.fails = (T.elf.fails or 0) + 1
+      if T.elf.fails <= 2 then note("TEAM ELF JOBS: could not start: " .. tostring(okS and b2 or a2)) end
+      T.elf.at = os.clock() + 480
+    end
     return T.elf
   end
   T.elf.cur = nil

@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 68 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 69 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -3775,6 +3775,31 @@ local function popupTick()
 end
 T.popupTick = popupTick
 
+---------------------------------------------------------------- admin shower: always on, grabbed at once
+-- (v69, the user Dec 12 13:01, admin abuse: "abuse every single thing about the admin abuse". CHURN's
+-- "grab shower" was off in every saved config, so the 13:04 shower would have been missed; and CHURN
+-- grabs only when nothing more urgent is on, while the pieces last seconds.) The team keeps it on
+-- (getgenv().SAB_TEAM_SHOWER = false leaves it to the user) and a thread of its own grabs a piece the
+-- moment one is open and the hands are empty. The grabbed butter goes the usual way (Limiteds to the main).
+function T.showerStep()
+  local SAB = G.SAB
+  if not (SAB and SAB.SH and SAB.CFG) or G.SAB_TEAM_SHOWER == false then return false end
+  if SAB.CFG.Shower ~= true then SAB.CFG.Shower = true note("TEAM: admin shower grabbing on") end
+  if next(SAB.SH.drops) == nil or T.tr.active then return false end
+  local h = LP:GetAttribute("SquishyEquipped")
+  if h ~= nil and h ~= "" then return false end
+  local ok, p = pcall(SAB.SH.pick)
+  if not (ok and p) then return false end
+  pcall(SAB.SH.grab)
+  return true
+end
+function T.showerLoop()
+  while T.alive and G.SAB_TEAM == T do
+    local ok, did = pcall(T.showerStep)
+    task.wait((ok and did) and 0.1 or 0.3)
+  end
+end
+
 ---------------------------------------------------------------- a frozen client rejoins by itself
 -- (v65, the user Dec 10 20:26: "add the frozen feature". Trashgame6o9o and trashgame6o9 each sat in a
 -- dead server: every RemoteFunction hung for good, the team loop blocked on its first call, the lever
@@ -3878,6 +3903,7 @@ end
 task.spawn(function()
   note("TEAM v" .. T.version .. ": " .. T.me .. " as " .. T.role)
   task.spawn(T.watchdog)
+  task.spawn(T.showerLoop)
   while T.alive and G.SAB_TEAM == T do
     local SAB = G.SAB
     if SAB and SAB.S and SAB.S.alive and T.role == "alt" and isLimited(LP:GetAttribute("SquishyEquipped")) then

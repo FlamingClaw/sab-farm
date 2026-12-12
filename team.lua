@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 71 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 72 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -361,7 +361,40 @@ pcall(function() local c = require(RS.Modules.ThanksgivingConfig) local n = 0 fo
 -- the old fixed date stopped the rank 20 claims on the alts)
 T.passClaimEnd = 1796371200
 pcall(function() local c = require(RS.Modules.ThanksgivingConfig) if tonumber(c.claimEndsAt) then T.passClaimEnd = tonumber(c.claimEndsAt) end end)
+-- (v72, Dec 12: the Christmas pass - ChristmasPassAction, attribute ChristmasPassReady, rank 20 free =
+-- ChristmasTreeButter (its freeButter, a Limited by the rule above). Ranks 1-19 are claimed on every
+-- account; rank 20 by the main only for now (an alt never holds a Limited it could not hand over).)
+function T.claimXmas()
+  local n = tonumber(LP:GetAttribute("ChristmasPassReady")) or 0
+  if n <= 0 then return 0 end
+  local r = RS.Remotes:FindFirstChild("ChristmasPassAction")
+  if not r then return 0 end
+  if T.role == "main" then
+    local ok, res = pcall(function() return r:InvokeServer("claimAll") end)
+    if ok and type(res) == "table" and res.ok then
+      T.claimed = T.claimed + n
+      note("TEAM: claimed " .. n .. " Christmas pass rank reward(s): " .. tostring(res.text or ""))
+      return n
+    end
+  end
+  local ok, st = pcall(function() return r:InvokeServer("state") end)
+  if not (ok and type(st) == "table") then return 0 end
+  local claimed = st.claimed and st.claimed.free or {}
+  local got = 0
+  for rank = 1, math.min(tonumber(st.rank) or 0, 30) do
+    local done = false
+    for _, c in pairs(claimed) do if tonumber(c) == rank then done = true end end
+    if claimed[rank] or claimed[tostring(rank)] then done = true end
+    if rank ~= 20 and not done then
+      local okc, res = pcall(function() return r:InvokeServer("claim", rank, "free") end)
+      if okc and type(res) == "table" and res.ok then got = got + 1 end
+    end
+  end
+  if got > 0 then T.claimed = T.claimed + got note("TEAM: claimed " .. got .. " Christmas pass rank reward(s)") end
+  return got
+end
 local function claimRanks()
+  pcall(T.claimXmas)
   local n = tonumber(LP:GetAttribute("ThanksgivingReady")) or 0
   if n <= 0 then return end
   if T.role == "alt" then -- (never claimAll on an alt: rank 20 only through T.claimPecan)
@@ -493,6 +526,7 @@ local function clanState()
       end
     end
   end
+  pcall(T.elfMerge, Cn)
   return Cn
 end
 T.clanState = clanState
@@ -3791,6 +3825,170 @@ local function popupTick()
 end
 T.popupTick = popupTick
 
+---------------------------------------------------------------- Christmas: Elf Jobs and gift wrapping
+-- (v72, the user Dec 12: "a whole new battlepass, Santa's elf jobs ... a whole lot of new things".)
+-- ElfJobsConfig / ElfJobsAction ("state" -> true, { on, started, finished, step, jobs = { id, goal,
+-- progress, done, current, snowflakes } , decor }; "start"; "pick", decorId): five jobs in a row for
+-- Snowflakes (crank: pull 25, shelves: buy 10, sleigh: stack 8, special: stack 2 Rare+, fire: play 20 min)
+-- and a decor at the end. The team starts them, picks the first decor at the end, and hands the
+-- current job to the guild-quest machinery (pull -> CHURN's quest pulls, buy/stack/rare -> T.clan.left).
+local WrapCfg, ElfCfg
+pcall(function() WrapCfg = require(RS.Modules.WrappingConfig) end)
+pcall(function() ElfCfg = require(RS.Modules.ElfJobsConfig) end)
+T.elf = { at = -1e9, cur = nil, msg = "" }
+function T.elfTick()
+  if os.clock() - T.elf.at < 120 then return T.elf end
+  T.elf.at = os.clock()
+  local r = RS.Remotes:FindFirstChild("ElfJobsAction")
+  if not r or G.SAB_TEAM_ELF == false then return T.elf end
+  local ok, a, st = pcall(function() return r:InvokeServer("state") end)
+  if not (ok and type(st) == "table") or st.on == false then T.elf.cur = nil return T.elf end
+  if not st.started and not st.finished then
+    local okS, a2 = pcall(function() return r:InvokeServer("start") end)
+    note("TEAM ELF JOBS: started" .. ((okS and a2) and "" or " (no)"))
+    T.elf.at = os.clock() - 110
+    return T.elf
+  end
+  T.elf.cur = nil
+  local done = 0
+  for _, j in ipairs(st.jobs or {}) do
+    if j.done then done = done + 1
+    elseif j.current or not T.elf.cur then
+      local cfg
+      for _, c in pairs((ElfCfg or {}).jobs or {}) do if c.id == j.id then cfg = c end end
+      T.elf.cur = { id = j.id, kind = cfg and cfg.kind or j.id, left = math.max(0, (tonumber(j.goal) or 0) - (tonumber(j.progress) or 0)), title = j.title }
+    end
+  end
+  T.elf.msg = ("elf jobs %d/%d%s"):format(done, #(st.jobs or {}), T.elf.cur and (" - " .. tostring(T.elf.cur.title) .. " " .. T.elf.cur.left .. " left") or "")
+  if (st.finished or done >= #(st.jobs or {})) and not st.picked and type(st.decor) == "table" and st.decor[1] and LP:GetAttribute("ElfJobsReady") == true then
+    local okP = pcall(function() return r:InvokeServer("pick", st.decor[1]) end)
+    if okP then note("TEAM ELF JOBS: all done - picked " .. tostring(st.decor[1])) end
+  end
+  return T.elf
+end
+-- the current elf job, read into the guild quest needs (clanState) and CHURN's quest pulls
+function T.elfMerge(Cn)
+  local e = T.elf.cur
+  if not e or e.left <= 0 then return end
+  if e.kind == "buy" or e.kind == "stack" or e.kind == "rare" then
+    Cn.left[e.kind] = math.max(Cn.left[e.kind] or 0, e.left)
+    Cn.open = math.max(Cn.open, 1)
+    if e.kind ~= "buy" then Cn.need = true end
+    if e.kind == "rare" and not Cn.rareRar then Cn.rareRar = "Rare" end
+  end
+end
+function T.elfHooks()
+  local SAB = G.SAB
+  local QX = SAB and SAB.QX
+  if not QX or QX._elfT == T then return end
+  QX._elfOrig = QX._elfOrig or QX.refresh
+  local orig = QX._elfOrig
+  QX._elfT = T
+  QX.refresh = function(...)
+    local r = orig(...)
+    local e = T.elf.cur
+    if e and e.kind == "pull" and e.left > 0 then QX.pullLeft = math.max(QX.pullLeft or 0, e.left) end
+    return r
+  end
+end
+
+-- Gift wrapping (WrappingConfig / WrappingAction): butters from the pantry (stored, never the stack)
+-- wrapped at the sleigh conveyor in Santa's Workshop for Snowflakes by rarity, 300 a day; they also
+-- count toward everyone's milestones (5k Snow Day, 15k 2x wax hour, 30k a free Huge Reindeer for every
+-- player). The way in is the hub door (ChristmasWorkshopDoor EnterPrompt: InWorkshop = true), then
+-- workshop.Spots.Conveyor within 42 studs; T.goHome brings the account back. Wrapped: only stored
+-- butters below the best tier and below Carnival, never a Limited or one the index still misses,
+-- most Snowflakes first. Once a day per account, not during the campfire, a trade or with something in hand.
+T.wrap = { at = 0, day = -1, done = 0, msg = "" }
+local WRAP_NEVER = { Carnival = true, Limited = true }
+function T.wrapPick(rows)
+  local list = {}
+  for _, row in ipairs(rows or {}) do
+    local n = tostring(row.name)
+    local k = key(n)
+    local e = SI[n]
+    local rar = type(e) == "table" and e.rarity or row.rarity
+    local wantIx = G.SAB and G.SAB.IX and G.SAB.IX.want and G.SAB.IX.want(n)
+    if (tonumber(row.count) or 0) > 0 and not isLimited(n) and not GOOD[k] and not T.TIER[k] and k ~= BEST
+      and not WRAP_NEVER[tostring(rar)] and rar ~= BESTRAR and not wantIx and type(e) == "table" then
+      list[#list + 1] = { name = n, count = tonumber(row.count), flakes = tonumber(row.snowflakes) or 1 }
+    end
+  end
+  table.sort(list, function(a, b) if a.flakes ~= b.flakes then return a.flakes > b.flakes end return a.count > b.count end)
+  return list
+end
+function T.wrapTick()
+  if G.SAB_TEAM_WRAP == false or T.campFirst or T.tr.active or os.clock() < T.wrap.at then return false end
+  local h = LP:GetAttribute("SquishyEquipped")
+  if h ~= nil and h ~= "" then return false end
+  T.wrap.at = os.clock() + 600
+  local r = RS.Remotes:FindFirstChild("WrappingAction")
+  if not (r and WrapCfg) or RS:GetAttribute(WrapCfg.giftsFlag or "ChristmasGiftsGiven") == false then return false end
+  local ok, st = pcall(function() return r:InvokeServer("state") end)
+  if not (ok and type(st) == "table" and st.open) then return false end
+  local cap = tonumber(st.cap) or 300
+  if (tonumber(st.today) or 0) >= cap then T.wrap.msg = "wrapped the day's " .. cap return false end
+  local picks = T.wrapPick(st.rows)
+  if #picks == 0 then T.wrap.msg = "nothing to wrap" return false end
+  local SAB = G.SAB
+  local door
+  for _, d in ipairs(workspace:GetChildren()) do
+    if d.Name == "ChristmasWorkshopDoor" then door = d:FindFirstChild("EnterPrompt", true) end
+  end
+  local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+  if not (door and hrp) then T.wrap.msg = "no workshop door" return false end
+  local wasRunning = SAB and SAB.S and SAB.S.running
+  if SAB and SAB.S then SAB.S.running = false end
+  local function done(msg)
+    T.wrap.msg = msg
+    if SAB and SAB.S and wasRunning then SAB.S.running = true end
+    T.home.at = 0
+    return true
+  end
+  if SAB and SAB.PF and SAB.PF.hold then pcall(SAB.PF.unpin, true) end
+  if seated() then standUp(true) task.wait(0.3) end
+  local pp = door.Parent
+  local dpos = pp:IsA("Attachment") and pp.WorldPosition or pp.Position
+  pcall(function() hrp.CFrame = CFrame.new(dpos + Vector3.new(0, 1, 3)) end)
+  task.wait(0.6)
+  pcall(fireproximityprompt, door)
+  local t0 = os.clock()
+  repeat task.wait(0.3) until LP:GetAttribute("InWorkshop") == true or os.clock() - t0 > 8
+  if LP:GetAttribute("InWorkshop") ~= true then return done("could not get into the workshop") end
+  task.wait(1)
+  local W = workspace:FindFirstChild("ChristmasWorkshop")
+  local C = W and W:FindFirstChild("Spots") and W.Spots:FindFirstChild("Conveyor")
+  hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+  if not (C and hrp) then return done("no sleigh conveyor") end
+  pcall(function() hrp.CFrame = CFrame.new(C.Position + Vector3.new(4, 3, 0)) end)
+  task.wait(1.2)
+  local today, gotFlakes, wrapped = tonumber(st.today) or 0, 0, 0
+  for _, p in ipairs(picks) do
+    local left = p.count
+    while left > 0 and today < cap do
+      local amt = math.min(left, tonumber(WrapCfg.maxPerWrap) or 25, math.ceil((cap - today) / math.max(1, p.flakes)))
+      local okW, res = pcall(function() return r:InvokeServer("wrap", { name = p.name, amount = amt }) end)
+      if not (okW and type(res) == "table" and res.ok) then
+        note("TEAM WRAP: " .. tostring(type(res) == "table" and res.text or res))
+        left = 0
+        if type(res) == "table" and res.view and tonumber(res.view.today) then today = tonumber(res.view.today) end
+        if type(res) == "table" and tostring(res.text):find("conveyor") then return done("not at the conveyor") end
+      else
+        left = left - amt
+        wrapped = wrapped + amt
+        local nt = res.view and tonumber(res.view.today) or (today + amt * p.flakes)
+        gotFlakes = gotFlakes + (nt - today)
+        today = nt
+      end
+      task.wait(1.1)
+    end
+    if today >= cap then break end
+  end
+  T.wrap.done = T.wrap.done + wrapped
+  if wrapped > 0 then note(("TEAM WRAP: wrapped %d stored butters for Santa's sleigh: +%d Snowflakes (today %d/%d)"):format(wrapped, gotFlakes, today, cap)) end
+  return done(("wrapped today %d/%d"):format(today, cap))
+end
+
 ---------------------------------------------------------------- admin shower: always on, grabbed at once
 -- (v69, the user Dec 12 13:01, admin abuse: "abuse every single thing about the admin abuse". CHURN's
 -- "grab shower" was off in every saved config, so the 13:04 shower would have been missed; and CHURN
@@ -4045,6 +4243,15 @@ task.spawn(function()
       end
       T.stepName = "T.housekeep"
       pcall(T.housekeep)
+      T.stepName = "T.elfTick"
+      local okE, errE = pcall(T.elfTick)
+      if not okE then note("TEAM ELF error: " .. tostring(errE)) end
+      pcall(T.elfHooks)
+      if not T.campFirst then
+        T.stepName = "T.wrapTick"
+        local okW, errW = pcall(T.wrapTick)
+        if not okW then note("TEAM WRAP error: " .. tostring(errW)) end
+      end
       T.stepName = "T.adventTick"
       local okA, errA = pcall(T.adventTick)
       if not okA then note("TEAM ADVENT error: " .. tostring(errA)) end

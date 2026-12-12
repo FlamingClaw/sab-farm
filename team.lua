@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 74 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 75 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1166,6 +1166,42 @@ local function bestPass()
   return true
 end
 T.bestPass = bestPass
+-- (v75, same day: 8 of 9 alts stood holding a Mooncake / Guava / Kiwi with all 24 stations busy on
+-- 9.5 h waxes - and Derby pulls need empty hands, so they pulled 0 a minute.) Held with no free station
+-- for a minute: the best butter goes to an account that has a station for it (the main first); another
+-- butter to an alt with a free station that takes it, and after 5 min with none it is sold (never a
+-- Limited or one this account's index still misses). Off: getgenv().SAB_TEAM_HELDSELL = false (only passes).
+T.hu = { since = nil, name = nil, sold = 0, passed = 0 }
+function T.heldUnstick()
+  if T.role ~= "alt" or T.tr.active or T.campFirst then T.hu.since = nil return false end
+  local held = LP:GetAttribute("SquishyEquipped")
+  if not held or held == "" or isLimited(held) or freeStations() > 0 then T.hu.since, T.hu.name = nil, nil return false end
+  local k = key(held)
+  if T.hu.name ~= k then T.hu.name, T.hu.since = k, os.clock() end
+  local age = os.clock() - T.hu.since
+  if age < 60 or os.clock() < (T.feed.globalWait or 0) or os.clock() < (T.hu.at or 0) then return false end
+  T.hu.at = os.clock() + 4
+  local to = (k == BEST) and bestTaker() or pickAlt(k)
+  if to then
+    if give(to) then
+      T.hu.passed = T.hu.passed + 1
+      T.hu.since = nil
+      note(("TEAM: no free station here - passed %s to %s (Derby pulls need empty hands)"):format(tostring(held), to.name))
+    end
+    return true
+  end
+  local SAB = G.SAB
+  local wantIx = SAB and SAB.IX and SAB.IX.want and SAB.IX.want(held)
+  if k ~= BEST and age >= 300 and G.SAB_TEAM_HELDSELL ~= false and not wantIx then
+    pcall(function() RS.Remotes.SellSquishy:FireServer() end)
+    T.hu.sold = T.hu.sold + 1
+    T.hu.since = nil
+    note(("TEAM: sold the %s - held 5 min with no free station and nobody to take it (Derby pulls need empty hands)"):format(tostring(held)))
+    return true
+  end
+  T.mode = ("holding the %s - no free station, waiting for a taker (%ds)"):format(tostring(held), math.floor(age))
+  return false
+end
 -- (v46, the user Dec 5: a new rarity comes after today's admin abuse - "for the main account do that for
 -- the time is like 12pm", so its stations are free for one of each new butter.) From PAUSE_FROM the main
 -- waxes no more of the best butter (held ones wait in hand, never sold); the index and Limiteds still
@@ -3104,7 +3140,11 @@ function T.derbyHooks()
   end
   QX._dpT = T
 end
-function T.derbyTeamOn() return T.full == true and T.derbyPullOn() end
+-- (v75, the user Dec 12 16:34 "it feels slower than it used to be": since the Cat Cafe update no alt is
+-- "full" - the best butter is the Mooncake now, their stacks are full of Funnel Cakes - so the Derby team
+-- (Huge Star Whale, roll speed 0.6) was off on every alt and they wore the income team (roll speed 0).)
+-- Every alt wears it while the Derby pulls are on.
+function T.derbyTeamOn() return T.derbyPullOn() end
 function T.derbyScore(FU, list)
   local c, hc, cosmic = FU.caps(), FU.hcaps(), FU.cosmic()
   local s, soc, hk, cos = FU.stats(list)
@@ -4363,6 +4403,9 @@ task.spawn(function()
         if not okQ then note("TEAM QUEST error: " .. tostring(didQ)) elseif didQ then didG = true end
       end
       if ok and T.role == "alt" and not T.tr.active and not didG then
+        T.stepName = "T.heldUnstick"
+        local okHU, didHU = pcall(T.heldUnstick)
+        if not okHU then note("TEAM HELD error: " .. tostring(didHU)) end
         T.stepName = "bestPass"
         local okB, didB = pcall(bestPass)
         if not okB then note("TEAM PASS error: " .. tostring(didB)) elseif didB then didG = true end

@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 72 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 73 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -841,6 +841,7 @@ T.feed = { on = true, target = nil, since = 0, standing = false, wait = {} }
 -- one's characters out - a gift to an account on the other island found no one to give to.) Go to that
 -- player's island first and wait for its character to stream in.
 local okIsl, Islands = pcall(require, RS.Modules.Islands)
+function T.islandCentre(i) return okIsl and type(Islands) == "table" and type(Islands.CENTRES) == "table" and Islands.CENTRES[i] or nil end
 local function streamIn(plr)
   local th = plr and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
   if th or not plr then return th end
@@ -3844,6 +3845,7 @@ function T.elfTick()
   local ok, a, st = pcall(function() return r:InvokeServer("state") end)
   if not (ok and type(st) == "table") or st.on == false then T.elf.cur = nil return T.elf end
   if not st.started and not st.finished then
+    task.wait(2.5) -- ("Slow down!" right after the state call)
     local okS, a2, b2 = pcall(function() return r:InvokeServer("start") end)
     if okS and a2 then
       note("TEAM ELF JOBS: started")
@@ -3937,11 +3939,28 @@ function T.wrapTick()
   local picks = T.wrapPick(st.rows)
   if #picks == 0 then T.wrap.msg = "nothing to wrap" return false end
   local SAB = G.SAB
-  local door
-  for _, d in ipairs(workspace:GetChildren()) do
-    if d.Name == "ChristmasWorkshopDoor" then door = d:FindFirstChild("EnterPrompt", true) end
-  end
   local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+  -- (v73: on the Islands the door sits in workspace.Islands.<n>, and may be streamed out: the nearest one,
+  -- after asking for the hub to stream in)
+  local function findDoor()
+    local best, bd
+    for _, d in ipairs(workspace:GetDescendants()) do
+      if d:IsA("ProximityPrompt") and d.Name == "EnterPrompt" and d.Parent and d:FindFirstAncestor("ChristmasWorkshopDoor") then
+        local pp = d.Parent
+        local ok2, pos = pcall(function() return pp:IsA("Attachment") and pp.WorldPosition or pp.Position end)
+        local dist = (ok2 and hrp) and (pos - hrp.Position).Magnitude or 1e9
+        if not bd or dist < bd then best, bd = d, dist end
+      end
+    end
+    return best
+  end
+  local door = findDoor()
+  if not door and hrp then
+    local isl = tonumber(LP:GetAttribute("Island"))
+    local c = (isl and T.islandCentre and T.islandCentre(isl)) or Vector3.new(0, 5, 0)
+    pcall(function() LP:RequestStreamAroundAsync(c) end)
+    door = findDoor()
+  end
   if not (door and hrp) then T.wrap.msg = "no workshop door" return false end
   local wasRunning = SAB and SAB.S and SAB.S.running
   if SAB and SAB.S then SAB.S.running = false end
@@ -3993,6 +4012,57 @@ function T.wrapTick()
   T.wrap.done = T.wrap.done + wrapped
   if wrapped > 0 then note(("TEAM WRAP: wrapped %d stored butters for Santa's sleigh: +%d Snowflakes (today %d/%d)"):format(wrapped, gotFlakes, today, cap)) end
   return done(("wrapped today %d/%d"):format(today, cap))
+end
+
+---------------------------------------------------------------- Snowflakes (Gingerbread) shop
+-- (v73, the user Dec 12 15:32: "u can spend the stuff but make sure to spend wisely. Spend in the best
+-- possible way only".) ChristmasAction "buy", id, qty / "prize". The free prize (5 Golden Pulls, 2x cash
+-- 1 h, 10 glaze charges, decor) counts Snowflakes COLLECTED (SnowflakesTotal), so spending never delays
+-- it: claimed as soon as it is reached. Then:
+--  - the main (its income is ~98% of the team's; it earns few Snowflakes): Cash Potions - 2x cash for
+--    30/60 min of the main's income, by far the most cash per Snowflake (Big Potion when open).
+--  - an alt: Golden Pulls (one x99-luck pull each, a chance at a Cat Cafe butter that goes up to the
+--    main's stack), the cheapest per pull that is open and affordable (5 for 1700 > 3 for 1100 > 1 for 400).
+--  Never decor, glaze charges (the main's stack is full; alts wax little) or cash sacks (a potion pays
+--  more per Snowflake). Off: getgenv().SAB_TEAM_SNOW = false.
+T.snow = { at = 0, msg = "", bought = 0 }
+local XmasCfg
+pcall(function() XmasCfg = require(RS.Modules.ChristmasConfig) end)
+function T.snowPlan(role, flakes, now)
+  if not XmasCfg then return nil end
+  local by = XmasCfg.byId or {}
+  local function open(id) local it = by[id] return type(it) == "table" and (tonumber(it.opensAt) or 0) <= now and it end
+  local order = role == "main" and { "Potion60", "Potion30" } or { "GoldenPull5", "GoldenPull3", "GoldenPull1" }
+  for _, id in ipairs(order) do
+    local it = open(id)
+    if it and flakes >= (tonumber(it.price) or 1e18) then return id, it end
+  end
+  return nil
+end
+function T.snowTick()
+  if G.SAB_TEAM_SNOW == false or os.clock() < T.snow.at then return false end
+  T.snow.at = os.clock() + 90
+  local r = RS.Remotes:FindFirstChild("ChristmasAction")
+  if not (r and XmasCfg) then return false end
+  local now = workspace:GetServerTimeNow()
+  if now >= (tonumber(XmasCfg.endsAt) or 0) then return false end
+  if (LP:GetAttribute("SnowflakesTotal") or 0) >= (tonumber(XmasCfg.prizeAt) or 1e18) and LP:GetAttribute("SnowflakesPrizeClaimed") ~= true then
+    local ok, res = pcall(function() return r:InvokeServer("prize") end)
+    note("TEAM SNOWFLAKES: free prize claimed (" .. tostring(type(res) == "table" and res.text or res) .. ")")
+    return true
+  end
+  local flakes = tonumber(LP:GetAttribute("Snowflakes")) or 0
+  local id, it = T.snowPlan(T.role, flakes, now)
+  if not id then T.snow.msg = flakes .. " Snowflakes, saving" return false end
+  local ok, res = pcall(function() return r:InvokeServer("buy", id, 1) end)
+  if ok and type(res) == "table" and res.ok then
+    T.snow.bought = T.snow.bought + 1
+    note(("TEAM SNOWFLAKES: bought %s for %d"):format(tostring(it.name or id), tonumber(it.price) or 0))
+  else
+    note("TEAM SNOWFLAKES: could not buy " .. id .. ": " .. tostring(type(res) == "table" and res.text or res))
+    T.snow.at = os.clock() + 600
+  end
+  return true
 end
 
 ---------------------------------------------------------------- admin shower: always on, grabbed at once
@@ -4253,6 +4323,9 @@ task.spawn(function()
       local okE, errE = pcall(T.elfTick)
       if not okE then note("TEAM ELF error: " .. tostring(errE)) end
       pcall(T.elfHooks)
+      T.stepName = "T.snowTick"
+      local okSn, errSn = pcall(T.snowTick)
+      if not okSn then note("TEAM SNOWFLAKES error: " .. tostring(errSn)) end
       if not T.campFirst then
         T.stepName = "T.wrapTick"
         local okW, errW = pcall(T.wrapTick)

@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 73 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 74 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1211,13 +1211,22 @@ local function mainTick()
   local held = LP:GetAttribute("SquishyEquipped")
   -- keep (never sell) every good butter: they go to the alts (but one that nobody could take, being
   -- sold); Limited ones stay with the main
-  for k in pairs(GOOD) do if not (T.feed.soldNote and held and key(held) == k) then C.Targets[k] = true end end
+  -- (v74, the user Dec 12 16:25: "if the main already has its index full, then it should only be rolling
+  -- the best butter in the rarity. The other accounts can have its index filled by itself ... the main
+  -- should be farming the best butter only and helping the other accounts with best butter too and then
+  -- afterwards main should glaze farm.") The main keeps only the best butter, the Limiteds and what its
+  -- own index still misses (CHURN's AUTO INDEX) - no other butter of the best tier, no index butters for
+  -- the alts. getgenv().SAB_TEAM_MAINFEEDIDX = true: the old feeding of the alts' index.
+  local need = SAB.IX and SAB.IX.need or {}
+  local function mainKeeps(k) return k == BEST or LIMITED[k] or need[k] ~= nil end
+  T.mainKeeps = mainKeeps
+  local feedIdx = G.SAB_TEAM_MAINFEEDIDX == true
+  for k in pairs(GOOD) do if (mainKeeps(k) or not T.bestOnly) and not (T.feed.soldNote and held and key(held) == k) then C.Targets[k] = true end end
   for k in pairs(LIMITED) do C.Targets[k] = true end
-  -- best only: nothing else is kept (the old Sushi / Night Market ticks go), but what an alt misses in
-  -- its index (brought to it) and what this account misses in its own (CHURN's AUTO INDEX)
+  -- best only: nothing else is kept (the old Sushi / Night Market ticks go)
   if T.bestOnly then
     for k in pairs(C.Targets) do
-      if ALL[k] and not GOOD[k] and not LIMITED[k] and not (T.feed.idx and T.feed.idx[k]) then C.Targets[k] = nil end
+      if ALL[k] and not mainKeeps(k) and not (feedIdx and T.feed.idx and T.feed.idx[k]) then C.Targets[k] = nil end
     end
   end
   -- an alt is bringing a Limited (Pecan Pie): the hands are emptied and kept empty for it - a good
@@ -1298,13 +1307,14 @@ local function mainTick()
       if (s.free or 0) > 0 then
         -- (best only: of what it takes only the best butter counts - an older team.lua still says Sushi)
         for x in tostring(s.takes):gmatch("[^,]+") do if not T.bestOnly or x == BEST then takers[x] = true end end
-        for x in tostring(s.want):gmatch("[^,]+") do takers[x] = true end
+        if feedIdx or not T.bestOnly then for x in tostring(s.want):gmatch("[^,]+") do takers[x] = true end end
       end
     end
   end
   for k in pairs(GOOD) do
     -- (a Sushi is always kept: rolled away it is gone, held it waits a few minutes for a station)
     local want = (isTop(k) or takers[k] or poor) and not (T.feed.soldNote and held and key(held) == k)
+    if T.bestOnly and not mainKeeps(k) then want = false end
     if (C.Targets[k] == true) ~= want then C.Targets[k] = want or nil changed = true end
   end
   -- index butters an alt misses (not the good ones): kept and brought too

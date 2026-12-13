@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 76 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 77 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1183,7 +1183,7 @@ T.hu = { since = nil, name = nil, sold = 0, passed = 0, bought = 0, pulls = 0 }
 --  - the best butter in hand goes to the main as soon as it has a station free.
 -- Nothing is sold. Off: getgenv().SAB_TEAM_HOLDROLL = false.
 local function takerFor(k)
-  if k == BEST then
+  if k == BEST and T.role ~= "main" then
     for _, s2 in ipairs(T.peers()) do
       if s2.fresh and s2.player and s2.role == "main" and (s2.holding == nil or s2.holding == "") and (s2.free or 0) > 0
         and tostring(s2.trading) ~= "true" and os.clock() >= (T.feed.wait[s2.name] or 0) then return s2 end
@@ -1200,7 +1200,9 @@ local function takerFor(k)
 end
 T.takerFor = takerFor
 function T.heldUnstick()
-  if T.role ~= "alt" or T.tr.active or T.campFirst or G.SAB_TEAM_HOLDROLL == false then T.hu.since = nil return false end
+  -- (v77: the main too - its Auto Roll sat stopped on a second Mooncake with one in hand and every
+  -- station busy, 0 Derby points; it hands the one it holds to an alt with room, or rolls on)
+  if T.tr.active or T.campFirst or G.SAB_TEAM_HOLDROLL == false then T.hu.since = nil return false end
   local held = LP:GetAttribute("SquishyEquipped")
   if not held or held == "" or isLimited(held) or freeStations() > 0 then T.hu.since, T.hu.name = nil, nil return false end
   local k = key(held)
@@ -1209,8 +1211,8 @@ function T.heldUnstick()
   T.hu.at = os.clock() + 4
   -- the best one goes to the main when it has room (another butter stays with whoever holds it: passing
   -- those between alts went round in circles)
-  local to = (k == BEST) and takerFor(k) or nil
-  if to and to.role == "main" then
+  local to = (k == BEST or T.role == "main") and takerFor(k) or nil
+  if to and (to.role == "main" or T.role == "main") then
     if give(to) then
       T.hu.passed = T.hu.passed + 1
       T.hu.since = nil
@@ -1223,7 +1225,7 @@ function T.heldUnstick()
 end
 -- a target on the pad, every station here busy, hands empty: bought and given away / held
 function T.padFlow()
-  if T.role ~= "alt" or T.tr.active or T.campFirst or G.SAB_TEAM_HOLDROLL == false then return false end
+  if T.tr.active or T.campFirst or G.SAB_TEAM_HOLDROLL == false then return false end
   if freeStations() > 0 or os.clock() < (T.hu.buyAt or 0) then return false end
   local held = LP:GetAttribute("SquishyEquipped")
   if held and held ~= "" then return false end
@@ -1260,7 +1262,7 @@ end
 -- the lever pulled with full hands (CHURN pulls only with empty ones): its own thread, as fast as the
 -- lever allows, only while the Derby pulls are on, hands hold a kept butter and no station is free
 function T.holdPullStep()
-  if T.role ~= "alt" or G.SAB_TEAM_HOLDROLL == false or T.tr.active or T.campFirst or not T.derbyPullOn() then return false end
+  if G.SAB_TEAM_HOLDROLL == false or T.tr.active or T.campFirst or not (T.role == "main" or T.derbyPullOn()) then return false end
   local held = LP:GetAttribute("SquishyEquipped")
   if not held or held == "" or isLimited(held) or freeStations() > 0 then return false end
   local SAB = G.SAB
@@ -4189,6 +4191,84 @@ function T.snowTick()
   return true
 end
 
+---------------------------------------------------------------- lighter alts, guild calls with "Help all"
+-- (v77, the user Dec 12 19:21 "apply all the things you stated":)
+--  - the alts run at 10 FPS (the lever's own ~2.4 s cooldown sets the pull pace, not the frame rate);
+--    the main stays at 15. Off: getgenv().SAB_TEAM_ALTFPS = false.
+--  - a guildmate's "Need help with a wax" call is answered with the game's "Help all" (ClanRequest
+--    "callHelpAll", userId: every wax of theirs at once - 6 Derby points a help, and their waxes go
+--    faster), CHURN's one-wax callHelp only if that is refused; and every account with long waxes still
+--    open to helpers sends the call itself (ClanRequest "callSend", "help"; GuildCalls cooldown 10 s,
+--    rows live 600 s) every 4 min, so the others pour into its Cat Cafe waxes.
+--    Off: getgenv().SAB_TEAM_CALLS = false.
+T.calls = { at = 0, sent = 0, helpedAll = 0, single = 0, msg = "" }
+function T.fpsTick()
+  local SAB = G.SAB
+  if T.role ~= "alt" or G.SAB_TEAM_ALTFPS == false or not (SAB and SAB.PF and SAB.PF.cap) then return false end
+  if SAB.CFG.FpsCap ~= 10 then pcall(SAB.PF.cap, 10) note("TEAM: this alt runs at 10 FPS now (lighter on the PC)") return true end
+  return false
+end
+function T.onCall(c)
+  local SAB = G.SAB
+  if G.SAB_TEAM_CALLS == false then if SAB and SAB.HX and SAB.HX._origOnCall then return SAB.HX._origOnCall(c) end return end
+  if type(c) ~= "table" or c.p ~= "help" or c.mine or not c.u or c.u == LP.UserId then return end
+  task.delay(1 + math.random() * 3, T.answerCall, c)
+end
+function T.answerCall(c)
+    if not (T.alive and G.SAB_TEAM == T) then return end
+    local r = RS.Remotes:FindFirstChild("ClanRequest")
+    if not r then return end
+    local ok, v = pcall(function() return r:InvokeServer("callHelpAll", c.u) end)
+    local who = tostring(c.n or c.un or c.u)
+    if ok and type(v) == "table" and v.ok then
+      T.calls.helpedAll = T.calls.helpedAll + 1
+      note(("TEAM CALLS: helped all of %s's waxes (their call)%s"):format(who, v.text and (" - " .. tostring(v.text)) or ""))
+      return
+    end
+    local ok2, v2 = pcall(function() return r:InvokeServer("callHelp", c.u) end)
+    if ok2 and type(v2) == "table" and v2.ok then T.calls.single = T.calls.single + 1 end
+end
+function T.callHooks()
+  local SAB = G.SAB
+  if not (SAB and SAB.HX) or SAB.HX._callT == T then return end
+  SAB.HX._origOnCall = SAB.HX._origOnCall or SAB.HX.onCall
+  SAB.HX._callT = T
+  SAB.HX.onCall = function(c) return T.onCall(c) end
+end
+-- my own long waxes that helpers can still pour into
+function T.helpableWaxes()
+  local SAB = G.SAB
+  local P = SAB and SAB.S and SAB.S.plot
+  local ws = P and P:FindFirstChild("WaxStations")
+  local n = 0
+  for _, st in ipairs(ws and ws:GetChildren() or {}) do
+    if st:GetAttribute("HasSquishy") and st:GetAttribute("PourLong") == true and st:GetAttribute("PourFull") ~= true then
+      local hs, k = st:GetAttribute("Helpers"), 0
+      if type(hs) == "string" then for _ in hs:gmatch("[^,%s]+") do k = k + 1 end end
+      if k < 6 then n = n + 1 end
+    end
+  end
+  return n
+end
+function T.callTick()
+  if G.SAB_TEAM_CALLS == false or os.clock() < T.calls.at then return false end
+  T.calls.at = os.clock() + 240
+  local Cn = T.clan
+  if not (Cn and Cn.inClan) then return false end
+  local n = T.helpableWaxes()
+  if n < 3 then T.calls.msg = n .. " waxes open to help" return false end
+  local r = RS.Remotes:FindFirstChild("ClanRequest")
+  local ok, v = pcall(function() return r:InvokeServer("callSend", "help") end)
+  if ok and type(v) == "table" and v.ok then
+    T.calls.sent = T.calls.sent + 1
+    T.calls.msg = ("called for help on %d waxes"):format(n)
+  else
+    T.calls.msg = "call: " .. tostring(type(v) == "table" and (v.reason or v.text) or v)
+    T.calls.at = os.clock() + 60
+  end
+  return true
+end
+
 ---------------------------------------------------------------- admin shower: always on, grabbed at once
 -- (v69, the user Dec 12 13:01, admin abuse: "abuse every single thing about the admin abuse". CHURN's
 -- "grab shower" was off in every saved config, so the 13:04 shower would have been missed; and CHURN
@@ -4448,6 +4528,12 @@ task.spawn(function()
       local okE, errE = pcall(T.elfTick)
       if not okE then note("TEAM ELF error: " .. tostring(errE)) end
       pcall(T.elfHooks)
+      T.stepName = "T.fpsTick"
+      pcall(T.fpsTick)
+      pcall(T.callHooks)
+      T.stepName = "T.callTick"
+      local okCa, errCa = pcall(T.callTick)
+      if not okCa then note("TEAM CALLS error: " .. tostring(errCa)) end
       T.stepName = "T.snowTick"
       local okSn, errSn = pcall(T.snowTick)
       if not okSn then note("TEAM SNOWFLAKES error: " .. tostring(errSn)) end
@@ -4467,6 +4553,14 @@ task.spawn(function()
       if not okPu then note("TEAM PETS exotic removal error: " .. tostring(errPu)) end
       local okG, didG = true, false
       if T.campFirst then didG = true end -- (v59: passing, guild quests and own rolls wait for the campfire)
+      if ok and T.role == "main" and not T.tr.active and not T.campFirst then
+        T.stepName = "T.heldUnstick(main)"
+        local okHM, errHM = pcall(T.heldUnstick)
+        if not okHM then note("TEAM HELD error: " .. tostring(errHM)) end
+        T.stepName = "T.padFlow(main)"
+        local okPM, errPM = pcall(T.padFlow)
+        if not okPM then note("TEAM PAD error: " .. tostring(errPM)) end
+      end
       if ok and T.role == "alt" and not T.tr.active and not didG then
         T.stepName = "T.askTick"
         local okK, didK = pcall(T.askTick) -- (v60: an ask for the best butter before passing it on)

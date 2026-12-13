@@ -4384,13 +4384,11 @@ end
 --    the main, the rest go to the other island's fire (the lowest names first), so 6 + 4 with 10.
 --    Off: getgenv().SAB_TEAM_CAMPPLAN = false (everyone at its own island's fire).
 local okIsl2, Islands2 = pcall(require, RS.Modules.Islands)
-function T.homeIsland()
-  local SAB = G.SAB
-  local P = SAB and SAB.S and SAB.S.plot
-  if not P then return nil end
-  local ok, pos = pcall(function() return P:GetPivot().Position end)
+-- the island the account stands on, by position (the Island attribute is the last IslandTravel and
+-- stays stale after a plain teleport home - the main showed 1 while back at its plot on island 2)
+local function nearestIsland(pos)
   local C = okIsl2 and type(Islands2) == "table" and Islands2.CENTRES
-  if not (ok and pos and type(C) == "table") then return nil end
+  if not (pos and type(C) == "table") then return nil end
   local best, bd
   for i, c in pairs(C) do
     local d = (Vector3.new(pos.X, 0, pos.Z) - Vector3.new(c.X, 0, c.Z)).Magnitude
@@ -4398,8 +4396,19 @@ function T.homeIsland()
   end
   return best
 end
+function T.curIsland()
+  local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+  return (hrp and nearestIsland(hrp.Position)) or tonumber(LP:GetAttribute("Island")) or 1
+end
+function T.homeIsland()
+  local SAB = G.SAB
+  local P = SAB and SAB.S and SAB.S.plot
+  if not P then return nil end
+  local ok, pos = pcall(function() return P:GetPivot().Position end)
+  return ok and nearestIsland(pos) or nil
+end
 function T.nightSeats(isl)
-  isl = isl or tonumber(LP:GetAttribute("Island")) or 1
+  isl = isl or T.curIsland()
   local I = workspace:FindFirstChild("Islands")
   local f = I and I:FindFirstChild(tostring(isl))
   local ns = f and f:FindFirstChild("NightSeats")
@@ -4445,7 +4454,7 @@ function T.campTravel()
     return false
   end
   local want = T.campIsland()
-  local now = tonumber(LP:GetAttribute("Island"))
+  local now = T.curIsland()
   if not want or want == now or os.clock() < T.camp.travelAt then return false end
   T.camp.travelAt = os.clock() + 30
   local r = RS.Remotes:FindFirstChild("IslandTravel")
@@ -4490,9 +4499,8 @@ function T.campHooks()
     if not hrp then return end
     local all, free = CF.logs()
     if #all == 0 then
-      local isl = tonumber(LP:GetAttribute("Island")) or 1
-      local cen = T.islandCentre and T.islandCentre(isl)
-      if cen then pcall(function() LP:RequestStreamAroundAsync(cen) end) end
+      local cen = T.islandCentre and T.islandCentre(T.curIsland())
+      if cen then task.spawn(function() pcall(function() LP:RequestStreamAroundAsync(cen) end) end) end
       task.wait(2)
       all, free = CF.logs()
       if #all == 0 then CF.nextAt, CF.msg = tick() + 15, "this island's campfire logs are not loaded" return end
@@ -4516,7 +4524,7 @@ function T.campHooks()
     end
     if CF.seat() then
       CF.n, CF.fails, CF.sitAt = (CF.n or 0) + 1, 0, tick()
-      note(("TEAM CAMPFIRE: sat at island %s's fire (+%s%% cash)"):format(tostring(LP:GetAttribute("Island")), tostring(LP:GetAttribute("CampfireBoost") or "?")))
+      note(("TEAM CAMPFIRE: sat at island %s's fire (+%s%% cash)"):format(tostring(T.curIsland()), tostring(LP:GetAttribute("CampfireBoost") or "?")))
     else
       CF.fails = (CF.fails or 0) + 1
       CF.nextAt = tick() + (CF.fails >= 3 and 60 or 5)

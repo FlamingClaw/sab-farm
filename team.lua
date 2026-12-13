@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 78 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 79 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -620,6 +620,14 @@ local function altTick()
       if s.fresh and s.role == "main" and s.free ~= nil and (tonumber(s.free) or 1) == 0 then mainBusy = true end
     end
   end
+  -- (v79, the user Dec 12 20:19: "when the alt accounts reach a full stack of best butter ... they
+  -- wouldn't glaze farm ... which would mean no waxing hence no help derby points. So let's make it so
+  -- that the alts also glaze farm ... and if all stations + hands are full, then they can just simply
+  -- pass it to other accounts and if all accounts + hands are full then just roll over it".) A full alt
+  -- glaze-farms the best butter on its own stations whenever one is free - no longer only while the
+  -- main's are all busy; with none free it passes (bestPass / padFlow), else holds and rolls on (v76).
+  -- getgenv().SAB_TEAM_ALTGLAZE_MAINFIRST = true: the old rule (only while the main is busy).
+  if G.SAB_TEAM_ALTGLAZE_MAINFIRST ~= true then mainBusy = true end
   T.glazeHere = full and mainBusy and BEST ~= nil and freeStations() > 0 and G.SAB_TEAM_ALTGLAZE ~= false
   -- (v62, Dec 10: with four new accounts short of them but every station of theirs busy, five full alts
   -- held a Funnel Cake in hand for nobody - no Derby pulls. Nobody to take it for 60 s: waxed here.)
@@ -1116,7 +1124,8 @@ local function bestPass()
   if T.role == "alt" and T.askBestOpen and T.askBestOpen() then return false end
   if T.role ~= "alt" or not (T.bestOnly and BEST) or not T.full or T.dropBest then padHold(false) return false end
   -- (v59) glaze-farmed here: bought and placed by CHURN, unless an alt still short of them can take it
-  if T.glazeHere and not pickAlt(BEST) then padHold(false) return false end
+  -- (v79: its own free stations come first - CHURN buys and waxes it here; passing only with none free)
+  if T.glazeHere and (G.SAB_TEAM_ALTGLAZE_MAINFIRST ~= true or not pickAlt(BEST)) then padHold(false) return false end
   local held = LP:GetAttribute("SquishyEquipped")
   local hb = held ~= nil and held ~= "" and key(held) == BEST
   if not hb then

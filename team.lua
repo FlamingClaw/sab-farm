@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 80 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 81 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -220,6 +220,8 @@ local function writeMe()
     "inc=" .. tostring(LP:GetAttribute("IncomePerSecond") or 0),
     "dpts=" .. tostring(T.clan.derbyMine or ""),
     "glaze=" .. tostring(T.glazeHere == true),
+    -- (v81) the island of this account's own plot, for the campfire plan
+    "home=" .. tostring(T.homeIsland and T.homeIsland() or ""),
   }
   pcall(writefile, DIR .. "/" .. T.me .. ".txt", table.concat(L, "\n"))
 end
@@ -4369,6 +4371,160 @@ function T.hudTick()
   return false
 end
 
+---------------------------------------------------------------- the campfire on the Islands
+-- (v81, the user Dec 12 22:02-22:04: alts on island 2 "are not sitting at the campfire ... they're just
+-- standing on the side", "move the o_oflame3 to the island that is full so it always get maximum campfire
+-- boost", "There should be 6 people on campfire 1 and 4 on the other".) Each island has its own
+-- campfire: workspace.Islands.<n>.NightSeats on island 2, workspace.NightSeats on island 1 - CHURN only
+-- knew the latter, so island-2 accounts stood next to the fire. And the boost grows +50% a camper up to
+-- 6 (CampfireCall.Seats = 6, +300%). So:
+--  - CHURN's CF.seat / CF.logs / CF.sit look at the campfire of the island the account is on;
+--  - the plan: the main camps where most of our accounts live (it travels there with IslandTravel
+--    "fire", n - the game's own "go to the fire" - and comes home after); that fire takes 6 of ours with
+--    the main, the rest go to the other island's fire (the lowest names first), so 6 + 4 with 10.
+--    Off: getgenv().SAB_TEAM_CAMPPLAN = false (everyone at its own island's fire).
+local okIsl2, Islands2 = pcall(require, RS.Modules.Islands)
+function T.homeIsland()
+  local SAB = G.SAB
+  local P = SAB and SAB.S and SAB.S.plot
+  if not P then return nil end
+  local ok, pos = pcall(function() return P:GetPivot().Position end)
+  local C = okIsl2 and type(Islands2) == "table" and Islands2.CENTRES
+  if not (ok and pos and type(C) == "table") then return nil end
+  local best, bd
+  for i, c in pairs(C) do
+    local d = (Vector3.new(pos.X, 0, pos.Z) - Vector3.new(c.X, 0, c.Z)).Magnitude
+    if not bd or d < bd then best, bd = i, d end
+  end
+  return best
+end
+function T.nightSeats(isl)
+  isl = isl or tonumber(LP:GetAttribute("Island")) or 1
+  local I = workspace:FindFirstChild("Islands")
+  local f = I and I:FindFirstChild(tostring(isl))
+  local ns = f and f:FindFirstChild("NightSeats")
+  if ns and #ns:GetChildren() > 0 then return ns end
+  local root = workspace:FindFirstChild("NightSeats")
+  if root and #root:GetChildren() > 0 then return root end
+  return ns or root
+end
+-- which island's fire this account sits at
+function T.campIsland()
+  local mine = T.homeIsland()
+  if G.SAB_TEAM_CAMPPLAN == false or not mine then return mine end
+  local all = { { name = T.me, role = T.role, home = mine } }
+  for _, s2 in ipairs(T.peers()) do
+    if s2.fresh and tonumber(s2.home) then all[#all + 1] = { name = s2.name, role = s2.role, home = tonumber(s2.home) } end
+  end
+  local count, mainName = {}, nil
+  for _, a in ipairs(all) do
+    count[a.home] = (count[a.home] or 0) + 1
+    if a.role == "main" then mainName = a.name end
+  end
+  local big, bn = mine, -1
+  for i, n in pairs(count) do if n > bn or (n == bn and i < big) then big, bn = i, n end end
+  if not mainName then return mine end
+  if T.role == "main" then return big end
+  -- the main's fire takes 6 of ours: the main and 5 more; the others go to the other fire
+  local other = nil
+  for i in pairs(count) do if i ~= big then other = other or i end end
+  if not other then return mine end
+  local at = {}
+  for _, a in ipairs(all) do if a.role ~= "main" and a.home == big then at[#at + 1] = a.name end end
+  table.sort(at)
+  local keep = 5
+  for i, n in ipairs(at) do if n == T.me then return i <= keep and big or other end end
+  -- not from the big island: its own fire
+  return mine
+end
+T.camp = { travelAt = 0, msg = "", went = nil }
+function T.campTravel()
+  if not T.campFirst then
+    -- the night is over: back home (goHome takes it to its own plot)
+    if T.camp.went then T.camp.went = nil T.home.at = 0 end
+    return false
+  end
+  local want = T.campIsland()
+  local now = tonumber(LP:GetAttribute("Island"))
+  if not want or want == now or os.clock() < T.camp.travelAt then return false end
+  T.camp.travelAt = os.clock() + 30
+  local r = RS.Remotes:FindFirstChild("IslandTravel")
+  if not r then return false end
+  local ok, res = pcall(function() return r:InvokeServer("fire", want) end)
+  T.camp.went = want
+  note(("TEAM CAMPFIRE: to island %d's fire (%s)"):format(want, tostring(ok and res)))
+  return true
+end
+function T.campHooks()
+  local SAB = G.SAB
+  local CF = SAB and SAB.CF
+  if not CF or CF._islT == T then return end
+  CF._islT = T
+  local uid = LP.UserId
+  CF.seat = function()
+    local ns = T.nightSeats()
+    for _, st in ipairs(ns and ns:GetChildren() or {}) do
+      if st.Name == "LogSeat" and st:GetAttribute("Occupant") == uid then return st end
+    end
+    local h = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+    local sp = h and h.SeatPart
+    return (sp and sp.Name == "LogSeat") and sp or nil
+  end
+  CF.logs = function()
+    local ns = T.nightSeats()
+    local all, free = {}, {}
+    for _, st in ipairs(ns and ns:GetChildren() or {}) do
+      local p = st.Name == "LogSeat" and st:FindFirstChildOfClass("ProximityPrompt")
+      if p then
+        all[#all + 1] = st
+        local occ = st:GetAttribute("Occupant")
+        local taken = (occ ~= nil and occ ~= 0 and occ ~= "") or (st:IsA("Seat") and st.Occupant ~= nil)
+        if not taken and p.Enabled then free[#free + 1] = { st = st, p = p } end
+      end
+    end
+    return all, free
+  end
+  CF.sit = function()
+    local c = LP.Character
+    local hrp = c and c:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    local all, free = CF.logs()
+    if #all == 0 then
+      local isl = tonumber(LP:GetAttribute("Island")) or 1
+      local cen = T.islandCentre and T.islandCentre(isl)
+      if cen then pcall(function() LP:RequestStreamAroundAsync(cen) end) end
+      task.wait(2)
+      all, free = CF.logs()
+      if #all == 0 then CF.nextAt, CF.msg = tick() + 15, "this island's campfire logs are not loaded" return end
+    end
+    if #free == 0 then CF.nextAt, CF.msg = tick() + 10, "the campfire is full - waiting for a log" return end
+    local pos = hrp.Position
+    table.sort(free, function(a, b) return (a.st:GetPivot().Position - pos).Magnitude < (b.st:GetPivot().Position - pos).Magnitude end)
+    local st, p = free[1].st, free[1].p
+    if SAB.PF and SAB.PF.unpin then pcall(SAB.PF.unpin, true) end
+    local cf = st:IsA("BasePart") and st.CFrame or CFrame.new(st:GetPivot().Position)
+    pcall(function() hrp.CFrame = CFrame.new(cf.Position + cf.LookVector * 2 + Vector3.new(0, 2.5, 0), cf.Position) end)
+    task.wait(0.3)
+    pcall(fireproximityprompt, p)
+    local t0 = os.clock()
+    repeat task.wait(0.2) until CF.seat() or os.clock() - t0 > 2
+    if not CF.seat() then
+      pcall(function() hrp.CFrame = CFrame.new(cf.Position + Vector3.new(0, 2, 0)) end)
+      pcall(fireproximityprompt, p)
+      t0 = os.clock()
+      repeat task.wait(0.2) until CF.seat() or os.clock() - t0 > 2
+    end
+    if CF.seat() then
+      CF.n, CF.fails, CF.sitAt = (CF.n or 0) + 1, 0, tick()
+      note(("TEAM CAMPFIRE: sat at island %s's fire (+%s%% cash)"):format(tostring(LP:GetAttribute("Island")), tostring(LP:GetAttribute("CampfireBoost") or "?")))
+    else
+      CF.fails = (CF.fails or 0) + 1
+      CF.nextAt = tick() + (CF.fails >= 3 and 60 or 5)
+      CF.msg = "could not sit at the campfire"
+    end
+  end
+end
+
 ---------------------------------------------------------------- admin shower: always on, grabbed at once
 -- (v69, the user Dec 12 13:01, admin abuse: "abuse every single thing about the admin abuse". CHURN's
 -- "grab shower" was off in every saved config, so the 13:04 shower would have been missed; and CHURN
@@ -4651,6 +4807,10 @@ task.spawn(function()
       local okE, errE = pcall(T.elfTick)
       if not okE then note("TEAM ELF error: " .. tostring(errE)) end
       pcall(T.elfHooks)
+      pcall(T.campHooks)
+      T.stepName = "T.campTravel"
+      local okCT, errCT = pcall(T.campTravel)
+      if not okCT then note("TEAM CAMPFIRE error: " .. tostring(errCT)) end
       T.stepName = "T.islandsTick"
       local okIs, errIs = pcall(T.islandsTick)
       if not okIs then note("TEAM ISLANDS error: " .. tostring(errIs)) end

@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 79 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 80 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -4506,6 +4506,29 @@ function T.stallStep()
   task.spawn(f)
   return true
 end
+-- (v80, the user Dec 12 21:32: "add a feature that will automatically join the island if player isn't
+-- already in island because ... the game sometimes rejoins reconnects and stuff and accounts are not all
+-- in islands".) Any account in the guild that finds itself outside the Islands (a public server after a
+-- game update, a reconnect or a manual rejoin) goes to the guild's Islands by itself: ClanRequest
+-- "guildServerGo" - the Guild menu's "Go to your Islands" - 45 s after loading, again every 2 min until
+-- it is there. Not while a pet trade is on or a Limited is in hand. Off: getgenv().SAB_TEAM_ISLANDS = false.
+T.isl = { at = 0, tries = 0, msg = "" }
+T.loadedAt = os.clock()
+function T.islandsTick()
+  if G.SAB_TEAM_ISLANDS == false or game.PlaceId == T.PLACE_ISLANDS then T.isl.msg = "" return false end
+  if os.clock() - T.loadedAt < 45 or os.clock() < T.isl.at or T.tr.active then return false end
+  if isLimited(LP:GetAttribute("SquishyEquipped")) then return false end
+  local Cn = T.clan
+  if not (Cn and Cn.inClan) then T.isl.msg = "not in a guild" return false end
+  T.isl.at = os.clock() + 120
+  T.isl.tries = T.isl.tries + 1
+  local r = RS.Remotes:FindFirstChild("ClanRequest")
+  local ok, res = pcall(function() return r:InvokeServer("guildServerGo") end)
+  local txt = tostring(type(res) == "table" and (res.text or res.reason) or res)
+  T.isl.msg = "to the Islands: " .. txt
+  note("TEAM: not in the guild's Islands - going there (" .. txt .. ")")
+  return ok and type(res) == "table" and res.ok == true
+end
 -- after a frozen rejoin: on to the guild's Islands (true = the game said it is sending us)
 function T.islandsBack()
   local ok, body = pcall(readfile, fzMark())
@@ -4628,6 +4651,9 @@ task.spawn(function()
       local okE, errE = pcall(T.elfTick)
       if not okE then note("TEAM ELF error: " .. tostring(errE)) end
       pcall(T.elfHooks)
+      T.stepName = "T.islandsTick"
+      local okIs, errIs = pcall(T.islandsTick)
+      if not okIs then note("TEAM ISLANDS error: " .. tostring(errIs)) end
       T.stepName = "T.fpsTick"
       pcall(T.fpsTick)
       T.stepName = "T.stripTick"

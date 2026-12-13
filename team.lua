@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 75 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 76 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1170,44 +1170,111 @@ T.bestPass = bestPass
 -- 9.5 h waxes - and Derby pulls need empty hands, so they pulled 0 a minute.) Held with no free station
 -- for a minute: the best butter goes to the main if it has a station free; another butter is sold
 -- after 5 min (never a Limited or one this account's index still misses). Off: getgenv().SAB_TEAM_HELDSELL = false (only passes).
-T.hu = { since = nil, name = nil, sold = 0, passed = 0 }
+T.hu = { since = nil, name = nil, sold = 0, passed = 0, bought = 0, pulls = 0 }
+-- (v76, the user Dec 12 18:10: "it shouldn't roll over the butter if the target butter is on the pad and
+-- there's waxing station open on any of the account. Like say account 1 has all stations full then it
+-- will quickly check with other accounts and if they need it then it will give it to them and keep
+-- rolling but if all stations are full then it will js hold it in his hands and keep rolling but if hands
+-- are also full then it will keep rolling".) An alt with every station busy:
+--  - a target on its pad, hands empty: bought (with the money for it) and given to an account with a
+--    station free for it (the best butter: the main first), or held when there is none;
+--  - a butter in hand that nobody has room for: kept in hand, and the lever pulled on (pulling works with
+--    full hands - tested: Derby points count); a target that lands then is rolled over.
+--  - the best butter in hand goes to the main as soon as it has a station free.
+-- Nothing is sold. Off: getgenv().SAB_TEAM_HOLDROLL = false.
+local function takerFor(k)
+  if k == BEST then
+    for _, s2 in ipairs(T.peers()) do
+      if s2.fresh and s2.player and s2.role == "main" and (s2.holding == nil or s2.holding == "") and (s2.free or 0) > 0
+        and tostring(s2.trading) ~= "true" and os.clock() >= (T.feed.wait[s2.name] or 0) then return s2 end
+    end
+  end
+  -- an alt with room (two free, so a lagging status never sends it to a full one), empty hands, fresh
+  local best, bf
+  for _, s2 in ipairs(T.peers()) do
+    if s2.fresh and s2.player and s2.role == "alt" and s2.name ~= T.me and (s2.holding == nil or s2.holding == "")
+      and (s2.free or 0) >= 2 and tostring(s2.trading) ~= "true" and os.clock() >= (T.feed.wait[s2.name] or 0)
+      and (not bf or (s2.free or 0) > bf) then best, bf = s2, s2.free or 0 end
+  end
+  return best
+end
+T.takerFor = takerFor
 function T.heldUnstick()
-  if T.role ~= "alt" or T.tr.active or T.campFirst then T.hu.since = nil return false end
+  if T.role ~= "alt" or T.tr.active or T.campFirst or G.SAB_TEAM_HOLDROLL == false then T.hu.since = nil return false end
   local held = LP:GetAttribute("SquishyEquipped")
   if not held or held == "" or isLimited(held) or freeStations() > 0 then T.hu.since, T.hu.name = nil, nil return false end
   local k = key(held)
   if T.hu.name ~= k then T.hu.name, T.hu.since = k, os.clock() end
-  local age = os.clock() - T.hu.since
-  if age < 60 or os.clock() < (T.feed.globalWait or 0) or os.clock() < (T.hu.at or 0) then return false end
+  if os.clock() < (T.feed.globalWait or 0) or os.clock() < (T.hu.at or 0) then return false end
   T.hu.at = os.clock() + 4
-  -- (v75b: passing to an alt went round in circles - their published free stations lag behind - so
-  -- only the best butter, and only to the main with a station free)
-  local to
-  if k == BEST then
-    for _, s2 in ipairs(T.peers()) do
-      if s2.fresh and s2.player and s2.role == "main" and (s2.holding == nil or s2.holding == "") and (s2.free or 0) > 0
-        and tostring(s2.trading) ~= "true" and os.clock() >= (T.feed.wait[s2.name] or 0) then to = s2 end
-    end
-  end
-  if to then
+  -- the best one goes to the main when it has room (another butter stays with whoever holds it: passing
+  -- those between alts went round in circles)
+  local to = (k == BEST) and takerFor(k) or nil
+  if to and to.role == "main" then
     if give(to) then
       T.hu.passed = T.hu.passed + 1
       T.hu.since = nil
-      note(("TEAM: no free station here - passed %s to %s (Derby pulls need empty hands)"):format(tostring(held), to.name))
+      note(("TEAM: no free station here - passed %s to %s"):format(tostring(held), to.name))
     end
     return true
   end
-  local SAB = G.SAB
-  local wantIx = SAB and SAB.IX and SAB.IX.want and SAB.IX.want(held)
-  if k ~= BEST and age >= 300 and G.SAB_TEAM_HELDSELL ~= false and not wantIx then
-    pcall(function() RS.Remotes.SellSquishy:FireServer() end)
-    T.hu.sold = T.hu.sold + 1
-    T.hu.since = nil
-    note(("TEAM: sold the %s - held 5 min with no free station and nobody to take it (Derby pulls need empty hands)"):format(tostring(held)))
-    return true
-  end
-  T.mode = ("holding the %s - no free station, waiting for a taker (%ds)"):format(tostring(held), math.floor(age))
+  T.mode = ("holding the %s (no station free anywhere) - rolling on"):format(tostring(held))
   return false
+end
+-- a target on the pad, every station here busy, hands empty: bought and given away / held
+function T.padFlow()
+  if T.role ~= "alt" or T.tr.active or T.campFirst or G.SAB_TEAM_HOLDROLL == false then return false end
+  if freeStations() > 0 or os.clock() < (T.hu.buyAt or 0) then return false end
+  local held = LP:GetAttribute("SquishyEquipped")
+  if held and held ~= "" then return false end
+  local SAB = G.SAB
+  local pn = padName()
+  if not pn or isLimited(pn) or not (SAB and SAB.CFG.Targets[key(pn)]) then return false end
+  local b = buyPrompt()
+  local price = SI[pn] and tonumber(SI[pn].price)
+  if not (b and b.Enabled and price and money() >= price) then return false end -- (no money: rolled on)
+  T.hu.buyAt = os.clock() + 8
+  SAB.S.running = false
+  standUp()
+  task.wait(0.2)
+  local part = b.Parent:IsA("Attachment") and b.Parent.Parent or b.Parent
+  local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+  if hrp and part:IsA("BasePart") then pcall(function() hrp.CFrame = CFrame.new(part.Position + Vector3.new(0, 2, 3)) end) end
+  task.wait(0.4)
+  pcall(fireproximityprompt, b)
+  local t0 = os.clock()
+  repeat task.wait(0.15) until LP:GetAttribute("SquishyEquipped") or os.clock() - t0 > 4
+  SAB.S.running = true
+  local got = LP:GetAttribute("SquishyEquipped")
+  if not got or got == "" then return true end
+  T.hu.bought = T.hu.bought + 1
+  local to = takerFor(key(got))
+  if to and os.clock() >= (T.feed.globalWait or 0) and give(to) then
+    T.hu.passed = T.hu.passed + 1
+    note(("TEAM: every station busy - bought %s off the pad and gave it to %s (rolling on)"):format(tostring(got), to.name))
+  else
+    note(("TEAM: every station busy and none free anywhere - holding %s, rolling on"):format(tostring(got)))
+  end
+  return true
+end
+-- the lever pulled with full hands (CHURN pulls only with empty ones): its own thread, as fast as the
+-- lever allows, only while the Derby pulls are on, hands hold a kept butter and no station is free
+function T.holdPullStep()
+  if T.role ~= "alt" or G.SAB_TEAM_HOLDROLL == false or T.tr.active or T.campFirst or not T.derbyPullOn() then return false end
+  local held = LP:GetAttribute("SquishyEquipped")
+  if not held or held == "" or isLimited(held) or freeStations() > 0 then return false end
+  local SAB = G.SAB
+  if not (SAB and SAB.S and SAB.S.running) or SAB.S.busy then return false end
+  if os.clock() < T.dp.nextAt then return false end
+  T.derbyPull()
+  T.hu.pulls = T.hu.pulls + 1
+  return true
+end
+function T.holdPullLoop()
+  while T.alive and G.SAB_TEAM == T do
+    local ok, did = pcall(T.holdPullStep)
+    task.wait((ok and did) and 0.15 or 0.5)
+  end
 end
 -- (v46, the user Dec 5: a new rarity comes after today's admin abuse - "for the main account do that for
 -- the time is like 12pm", so its stations are free for one of each new butter.) From PAUSE_FROM the main
@@ -4306,6 +4373,7 @@ task.spawn(function()
   task.spawn(T.watchdog)
   task.spawn(T.showerLoop)
   task.spawn(T.goalLoop)
+  task.spawn(T.holdPullLoop)
   while T.alive and G.SAB_TEAM == T do
     local SAB = G.SAB
     if SAB and SAB.S and SAB.S.alive and T.role == "alt" and isLimited(LP:GetAttribute("SquishyEquipped")) then
@@ -4413,6 +4481,9 @@ task.spawn(function()
         T.stepName = "T.heldUnstick"
         local okHU, didHU = pcall(T.heldUnstick)
         if not okHU then note("TEAM HELD error: " .. tostring(didHU)) end
+        T.stepName = "T.padFlow"
+        local okPF, didPF = pcall(T.padFlow)
+        if not okPF then note("TEAM PAD error: " .. tostring(didPF)) end
         T.stepName = "bestPass"
         local okB, didB = pcall(bestPass)
         if not okB then note("TEAM PASS error: " .. tostring(didB)) elseif didB then didG = true end

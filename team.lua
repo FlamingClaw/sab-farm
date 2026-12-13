@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 77 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 78 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -4269,6 +4269,97 @@ function T.callTick()
   return true
 end
 
+---------------------------------------------------------------- lighter on the laptop: sounds, effects, textures, game menus
+-- (v78, the user Dec 12 19:42: "reduce and remove like mostly all sort of textures and stuff to reduce
+-- the load on the laptop" + "the hide game menu is still not enabled" for the alts.) Measured on each
+-- account: ~140 sounds playing (x10 accounts), ~360 particle emitters, ~170 beams, ~70 lights,
+-- ~460 textures, ~340 textured meshes, ~550 SurfaceAppearances, ~230 world billboards/surface GUIs -
+-- 3D drawing is already off (CHURN NoRender), but sounds are still mixed, effects still simulated and
+-- the textures still held in memory. So, on every account:
+--  - every Sound stopped and silenced (new ones too, and any the game restarts, every 20 s);
+--  - particles, beams, trails, fire/smoke/sparkles and lights off; Lighting effects and shadows off;
+--    terrain grass off;
+--  - Decal/Texture images, MeshPart textures and SurfaceAppearances dropped (frees their memory);
+--  - world BillboardGui/SurfaceGui off - not the wax timers CHURN reads (TimerGui), not ours.
+-- Alts: CHURN's "hide game menu" (HideHud) on; it steps aside while a crate waits to be opened
+-- (CHURN finds the crate's Open button only on a showing menu) and comes back after.
+-- Off: getgenv().SAB_TEAM_STRIP = false (nothing is put back until a rejoin), SAB_TEAM_HIDEHUD = false.
+T.strip = { n = 0, sounds = 0, at = 0, on = false, conns = {} }
+local STRIP_OFF = { ParticleEmitter = true, Beam = true, Trail = true, Fire = true, Smoke = true, Sparkles = true,
+  PointLight = true, SpotLight = true, SurfaceLight = true }
+function T.stripOne(d)
+  local ok = pcall(function()
+    local cn = d.ClassName
+    if cn == "Sound" then
+      if d.Volume ~= 0 then d.Volume = 0 end
+      if d.IsPlaying then d:Stop() T.strip.sounds = T.strip.sounds + 1 end
+    elseif STRIP_OFF[cn] then
+      if d.Enabled then d.Enabled = false T.strip.n = T.strip.n + 1 end
+    elseif cn == "Decal" or cn == "Texture" then
+      if d.Texture ~= "" then d.Texture = "" T.strip.n = T.strip.n + 1 end
+    elseif cn == "SurfaceAppearance" then
+      d:Destroy() T.strip.n = T.strip.n + 1
+    elseif cn == "MeshPart" then
+      if d.TextureID ~= "" then d.TextureID = "" T.strip.n = T.strip.n + 1 end
+    elseif cn == "BillboardGui" or cn == "SurfaceGui" then
+      if d.Enabled and d.Name ~= "TimerGui" and not d:FindFirstAncestor("WaxStations") then d.Enabled = false T.strip.n = T.strip.n + 1 end
+    end
+  end)
+  return ok
+end
+function T.stripAll()
+  if G.SAB_TEAM_STRIP == false then return false end
+  T.strip.on = true
+  for _, root in ipairs({ workspace, game:GetService("Lighting"), game:GetService("SoundService"), RS }) do
+    for _, d in ipairs(root:GetDescendants()) do T.stripOne(d) end
+  end
+  local L = game:GetService("Lighting")
+  pcall(function() L.GlobalShadows = false end)
+  for _, e in ipairs(L:GetChildren()) do
+    if e:IsA("PostEffect") then pcall(function() e.Enabled = false end) end
+    if e:IsA("Atmosphere") or e:IsA("Clouds") or e:IsA("Sky") then pcall(function() e:Destroy() end) end
+  end
+  pcall(function() workspace.Terrain.Decoration = false end)
+  pcall(function() for _, g in ipairs(game:GetService("SoundService"):GetDescendants()) do if g:IsA("SoundGroup") then g.Volume = 0 end end end)
+  if #T.strip.conns == 0 then
+    -- new things as they come (deferred: the game finishes building them first)
+    T.strip.conns[1] = workspace.DescendantAdded:Connect(function(d)
+      if G.SAB_TEAM_STRIP == false or G.SAB_TEAM ~= T then return end
+      task.defer(T.stripOne, d)
+    end)
+    T.strip.conns[2] = game:GetService("SoundService").DescendantAdded:Connect(function(d)
+      if G.SAB_TEAM ~= T then return end
+      if d:IsA("Sound") then task.defer(T.stripOne, d) end
+    end)
+    for _, c in ipairs(T.strip.conns) do T.conns[#T.conns + 1] = c end
+  end
+  return true
+end
+-- every 20 s: sounds the game started again (its music player, effects on other plots)
+function T.stripTick()
+  if G.SAB_TEAM_STRIP == false or os.clock() < T.strip.at then return false end
+  T.strip.at = os.clock() + 20
+  if not T.strip.on then return T.stripAll() end
+  for _, root in ipairs({ workspace, game:GetService("SoundService") }) do
+    for _, d in ipairs(root:GetDescendants()) do if d:IsA("Sound") and (d.IsPlaying or d.Volume ~= 0) then T.stripOne(d) end end
+  end
+  return true
+end
+function T.hudTick()
+  local SAB = G.SAB
+  if T.role ~= "alt" or G.SAB_TEAM_HIDEHUD == false or not (SAB and SAB.PF and SAB.PF.hideHud) then return false end
+  local CR = SAB.CRATE
+  local crateWaits = CR and (CR.on or CR.waiting) and true or false
+  local want = not crateWaits
+  if SAB.CFG.HideHud ~= want then
+    pcall(SAB.PF.hideHud, want)
+    pcall(function() if SAB.PF.paint then SAB.PF.paint() end end)
+    if want and not T.strip.hudNoted then T.strip.hudNoted = true note("TEAM: game menus hidden on this alt (shown again only while a crate waits to be opened)") end
+    return true
+  end
+  return false
+end
+
 ---------------------------------------------------------------- admin shower: always on, grabbed at once
 -- (v69, the user Dec 12 13:01, admin abuse: "abuse every single thing about the admin abuse". CHURN's
 -- "grab shower" was off in every saved config, so the 13:04 shower would have been missed; and CHURN
@@ -4530,6 +4621,11 @@ task.spawn(function()
       pcall(T.elfHooks)
       T.stepName = "T.fpsTick"
       pcall(T.fpsTick)
+      T.stepName = "T.stripTick"
+      local okSt, errSt = pcall(T.stripTick)
+      if not okSt then note("TEAM STRIP error: " .. tostring(errSt)) end
+      T.stepName = "T.hudTick"
+      pcall(T.hudTick)
       pcall(T.callHooks)
       T.stepName = "T.callTick"
       local okCa, errCa = pcall(T.callTick)

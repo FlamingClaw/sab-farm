@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 81 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 82 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -4447,8 +4447,8 @@ function T.campIsland()
   return mine
 end
 T.camp = { travelAt = 0, msg = "", went = nil }
-function T.campTravel()
-  if not T.campFirst then
+function T.campTravel(force)
+  if not T.campFirst and not force then
     -- the night is over: back home (goHome takes it to its own plot)
     if T.camp.went then T.camp.went = nil T.home.at = 0 end
     return false
@@ -4457,11 +4457,31 @@ function T.campTravel()
   local now = T.curIsland()
   if not want or want == now or os.clock() < T.camp.travelAt then return false end
   T.camp.travelAt = os.clock() + 30
+  -- (v82, Dec 13 02:02: the game refuses IslandTravel while you sit on a log - the main sat at the wrong
+  -- fire and got "false" every 30 s for 6 min. Stand up first; still refused: teleport over and stream in.)
+  local h = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+  local SAB = G.SAB
+  if h and (h.Sit or (SAB and SAB.CF and SAB.CF.seat and SAB.CF.seat())) then
+    pcall(function() h.Sit = false h.Jump = true end)
+    task.wait(0.6)
+  end
   local r = RS.Remotes:FindFirstChild("IslandTravel")
-  if not r then return false end
-  local ok, res = pcall(function() return r:InvokeServer("fire", want) end)
+  local ok, res = false, nil
+  if r then ok, res = pcall(function() return r:InvokeServer("fire", want) end) end
+  task.wait(1)
+  if not (ok and res) or T.curIsland() ~= want then
+    local cen = T.islandCentre and T.islandCentre(want)
+    local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if cen and hrp then
+      if SAB and SAB.PF and SAB.PF.unpin then pcall(SAB.PF.unpin, true) end
+      task.spawn(function() pcall(function() LP:RequestStreamAroundAsync(cen) end) end)
+      pcall(function() hrp.CFrame = CFrame.new(cen + Vector3.new(0, 8, 0)) end)
+      res = "teleported"
+    end
+  end
   T.camp.went = want
-  note(("TEAM CAMPFIRE: to island %d's fire (%s)"):format(want, tostring(ok and res)))
+  if SAB and SAB.CF then SAB.CF.nextAt = 0 end
+  note(("TEAM CAMPFIRE: to island %d's fire (%s)"):format(want, tostring(res)))
   return true
 end
 function T.campHooks()
@@ -4494,6 +4514,16 @@ function T.campHooks()
     return all, free
   end
   CF.sit = function()
+    -- (v82) never sit at the wrong fire: travel first (it sat at island 2's one second after asking for 1)
+    if T.campFirst then
+      local okW, want = pcall(T.campIsland)
+      if okW and want and want ~= T.curIsland() then
+        T.camp.travelAt = 0
+        pcall(T.campTravel)
+        task.wait(1.5)
+        if T.curIsland() ~= want then CF.nextAt, CF.msg = tick() + 5, "on the way to the other island's fire" return end
+      end
+    end
     local c = LP.Character
     local hrp = c and c:FindFirstChild("HumanoidRootPart")
     if not hrp then return end

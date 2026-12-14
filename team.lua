@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 83 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 84 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -4214,10 +4214,58 @@ end
 --    rows live 600 s) every 4 min, so the others pour into its Cat Cafe waxes.
 --    Off: getgenv().SAB_TEAM_CALLS = false.
 T.calls = { at = 0, sent = 0, helpedAll = 0, single = 0, msg = "" }
+-- (v84, the user Dec 14 02:19: "raise all accounts fps cap to 15fps" - 6 accounts now) every account,
+-- the main too. getgenv().SAB_TEAM_FPS = n for another cap; SAB_TEAM_ALTFPS = false leaves it alone.
+T.FPS = tonumber(G.SAB_TEAM_FPS) or 15
 function T.fpsTick()
   local SAB = G.SAB
-  if T.role ~= "alt" or G.SAB_TEAM_ALTFPS == false or not (SAB and SAB.PF and SAB.PF.cap) then return false end
-  if SAB.CFG.FpsCap ~= 10 then pcall(SAB.PF.cap, 10) note("TEAM: this alt runs at 10 FPS now (lighter on the PC)") return true end
+  if G.SAB_TEAM_ALTFPS == false or not (SAB and SAB.PF and SAB.PF.cap) then return false end
+  if SAB.CFG.FpsCap ~= T.FPS then pcall(SAB.PF.cap, T.FPS) note(("TEAM: %d FPS cap"):format(T.FPS)) return true end
+  return false
+end
+-- (v84, the user Dec 14 02:19: "set ghost mode for like everything, not just helps only ... for all
+-- accounts") CHURN's GHOST: FULL on every account - it waits inside the ground under its base between
+-- jobs and helps from inside the butter. CHURN's own jobs come up first (runAction unpins), but team.lua
+-- moves the character itself (giving butters, the lever, the campfire, wrapping...) and the pin would
+-- pull it straight back under each frame. So the pin lets go when something else moved the character
+-- (same pin, character far from where the pin put it last frame), and parking waits 8 s after the last
+-- such move or while a team job (a trade, a Limited, a wrap) is on. Off: getgenv().SAB_TEAM_GHOST = false.
+T.gh = { pauseUntil = 0, lastHold = nil, lastPos = nil, released = 0 }
+function T.ghostBusy()
+  return os.clock() < T.gh.pauseUntil or (T.tr and T.tr.active) or (T.lim and T.lim.busy) or (T.wrap and T.wrap.busy) or false
+end
+function T.ghostHooks()
+  local SAB = G.SAB
+  local PF = SAB and SAB.PF
+  if not PF or PF._ghT == T then return end
+  PF._ghT = T
+  local origPin, origPark = PF.pinTick, PF.parkTick
+  PF.pinTick = function()
+    local cf = PF.hold
+    local c = LP.Character
+    local hrp = c and c:FindFirstChild("HumanoidRootPart")
+    if cf and hrp and T.gh.lastHold == cf and T.gh.lastPos and (hrp.Position - T.gh.lastPos).Magnitude > 10 then
+      -- someone teleported it: let go where it is (no trip back up), park again later
+      T.gh.lastHold, T.gh.lastPos = nil, nil
+      T.gh.pauseUntil = os.clock() + 8
+      T.gh.released = T.gh.released + 1
+      pcall(PF.unpin, true)
+      return
+    end
+    origPin()
+    T.gh.lastHold = PF.hold
+    T.gh.lastPos = PF.hold and PF.hold.Position or nil
+  end
+  PF.parkTick = function()
+    if T.ghostBusy() then return end
+    return origPark()
+  end
+end
+function T.ghostTick()
+  local SAB = G.SAB
+  if G.SAB_TEAM_GHOST == false or not (SAB and SAB.PF and SAB.PF.setGhost and SAB.CFG) then return false end
+  pcall(T.ghostHooks)
+  if SAB.CFG.Ghost ~= true then pcall(SAB.PF.setGhost, 2) note("TEAM: ghost FULL on") return true end
   return false
 end
 function T.onCall(c)
@@ -4892,6 +4940,8 @@ task.spawn(function()
       if not okIs then note("TEAM ISLANDS error: " .. tostring(errIs)) end
       T.stepName = "T.fpsTick"
       pcall(T.fpsTick)
+      T.stepName = "T.ghostTick"
+      pcall(T.ghostTick)
       T.stepName = "T.stripTick"
       local okSt, errSt = pcall(T.stripTick)
       if not okSt then note("TEAM STRIP error: " .. tostring(errSt)) end

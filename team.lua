@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 88 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 89 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -4957,7 +4957,20 @@ function T.serverKind()
   if game.PlaceId == T.PLACE_ISLANDS then return "islands" end
   local ok, id = pcall(function() return game.PrivateServerId end)
   if ok and type(id) == "string" and id ~= "" then return "private" end
-  return "public"
+  -- (v89, live Dec 14 02:47: PrivateServerId reads "" on the client - all 6 showed "public" inside the
+  -- private server.) So: a server with nobody but our own accounts is the private one (a public server
+  -- fills with strangers). Ours = the status files in SAB/team (retired accounts included) and me.
+  local ours = { [T.me] = true }
+  local okL, fs = pcall(listfiles, DIR)
+  for _, f in ipairs(okL and fs or {}) do
+    local name = tostring(f):match("([^/\\]+)%.txt$")
+    if name then ours[name] = true end
+  end
+  local okP, pl = pcall(function() return Players:GetPlayers() end)
+  for _, p in ipairs(okP and pl or {}) do
+    if not ours[p.Name] then return "public" end
+  end
+  return "private"
 end
 T.fz = { miss = 0, tries = 0, lastTry = -1e9, msg = "" }
 local function fzMark() return DIR .. "/goislands_" .. T.me .. ".txt" end

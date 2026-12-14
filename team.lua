@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 87 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 88 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -4296,6 +4296,46 @@ function T.snowPlan(role, flakes, now, who)
   end
   return nil, ("saving for %s (%d/%d)"):format(open[1].id, flakes, open[1].price)
 end
+-- (v88, the user Dec 14 02:43: "Unlock all the decorations too ... but only for the main account, the
+-- alts can use it for golden pulls".) The main buys every decoration of the Snowflake shop it does not
+-- own yet (cheapest first), then cash potions. A decoration = a shop item whose reward kind (or id/name)
+-- says decor. Ownership: ChristmasAction "state" (owned / bought, as a map or a list); a refused buy is
+-- not asked again this session. Off: getgenv().SAB_TEAM_SNOWDECOR = false. (Needs a live look: the item
+-- and state shapes were read from the config, not seen bought.)
+T.snow.decorNo = {}
+local function isDecor(id, it)
+  local rw = type(it) == "table" and type(it.reward) == "table" and it.reward or {}
+  local k = tostring(rw.kind or it.kind or ""):lower()
+  return k:find("decor", 1, true) ~= nil or tostring(id):lower():find("decor", 1, true) ~= nil
+end
+local function ownedSet(st)
+  local o = {}
+  for _, key in ipairs({ "owned", "bought" }) do
+    local t = type(st) == "table" and st[key]
+    if type(t) == "table" then
+      for k, v in pairs(t) do
+        if type(k) == "number" and type(v) ~= "boolean" then o[tostring(v)] = true
+        elseif v then o[tostring(k)] = true end
+      end
+    end
+  end
+  return o
+end
+function T.decorPick(flakes, now, st)
+  local cfg = T.xmasCfg
+  if T.role ~= "main" or G.SAB_TEAM_SNOWDECOR == false or not cfg then return nil end
+  local own = ownedSet(st)
+  local best
+  for id, it in pairs(cfg.byId or {}) do
+    if type(it) == "table" and isDecor(id, it) and not own[tostring(id)] and not T.snow.decorNo[tostring(id)]
+      and (tonumber(it.opensAt) or 0) <= now and tonumber(it.price) then
+      if not best or tonumber(it.price) < tonumber(best.it.price) then best = { id = id, it = it } end
+    end
+  end
+  if not best then return nil end
+  if flakes >= tonumber(best.it.price) then return best.id, best.it end
+  return nil, ("saving for the decoration %s (%d/%d)"):format(tostring(best.it.name or best.id), flakes, tonumber(best.it.price))
+end
 function T.snowTick()
   if G.SAB_TEAM_SNOW == false or os.clock() < T.snow.at then return false end
   T.snow.at = os.clock() + 90
@@ -4313,7 +4353,27 @@ function T.snowTick()
     return okr
   end
   local flakes = tonumber(LP:GetAttribute("Snowflakes")) or 0
-  local id, it = T.snowPlan(T.role, flakes, now, T.me)
+  local id, it
+  if T.role == "main" and G.SAB_TEAM_SNOWDECOR ~= false then
+    local okS, ok2, st = pcall(function() return r:InvokeServer("state") end)
+    local state = okS and (type(ok2) == "table" and ok2 or st) or nil
+    local did, dit = T.decorPick(flakes, now, state)
+    if did then
+      local okB, res = pcall(function() return r:InvokeServer("buy", did, 1) end)
+      if okB and type(res) == "table" and res.ok then
+        T.snow.bought = T.snow.bought + 1
+        note(("TEAM SNOWFLAKES: unlocked the decoration %s for %d"):format(tostring(dit.name or did), tonumber(dit.price) or 0))
+      else
+        T.snow.decorNo[tostring(did)] = true
+        note("TEAM SNOWFLAKES: decoration " .. tostring(did) .. " not bought: " .. tostring(type(res) == "table" and (res.text or res.reason) or res))
+      end
+      return true
+    elseif dit then
+      T.snow.msg = flakes .. " Snowflakes, " .. tostring(dit)
+      return false
+    end
+  end
+  id, it = T.snowPlan(T.role, flakes, now, T.me)
   if not id then T.snow.msg = flakes .. " Snowflakes, " .. tostring(it or "saving") return false end
   local rw = type(it.reward) == "table" and it.reward or {}
   if (rw.kind == "potion" or tostring(id):find("^Potion")) and (tonumber(LP:GetAttribute("DailyBoostEndsAt")) or 0) > now + 30 then
@@ -4363,7 +4423,20 @@ T.gh = { pauseUntil = 0, lastHold = nil, lastPos = nil, released = 0 }
 -- release - so a FULL ghost parked again between every Derby pull: underground -> surface (nap 0.1) ->
 -- lever (+0.2 s wait) each pull, ~0.3 s of a ~1.5 s cycle, and a teleport every 0.1 s step during the
 -- lever's cooldown. No parking within 8 s of a lever pull.)
+-- (v88, the user Dec 14 02:43: "the accounts can stay on the ground when they are spinning. But if they
+-- are doing something else like placing butter, helping wax, etc, then they should go under or js be
+-- hidden".) While an account rolls (the alts' Derby pulls, the main's Auto Roll) it never parks under
+-- the ground between jobs; helps stay hidden (CHURN's ghost helps from inside the butter) and come back
+-- up after. Off: getgenv().SAB_TEAM_GHOSTROLL = false (parks between all jobs, v84).
+function T.rollingNow()
+  if G.SAB_TEAM_GHOSTROLL == false then return false end
+  if T.derbyPullOn() then return true end
+  if LP:GetAttribute("AutoRollOn") == true then return true end
+  local SAB = G.SAB
+  return T.role == "main" and SAB and SAB.CFG and SAB.CFG.AutoRoll == true or false
+end
 function T.ghostBusy()
+  if T.rollingNow() then return true end
   return os.clock() < T.gh.pauseUntil or (T.dp and os.clock() - (T.dp.lastAt or -1e9) < 8) or (T.tr and T.tr.active) or (T.lim and T.lim.busy) or (T.wrap and T.wrap.busy) or false
 end
 function T.ghostHooks()
@@ -4391,6 +4464,15 @@ function T.ghostHooks()
   PF.parkTick = function()
     if T.ghostBusy() then return end
     return origPark()
+  end
+  -- (v88) after a ghost help CHURN parks straight back under (HX goHome -> PF.parkHome); while rolling
+  -- it comes up on the ground instead (parkHome false = CHURN's plain teleport back)
+  local origHome = PF.parkHome
+  if origHome then
+    PF.parkHome = function(...)
+      if T.rollingNow() then return false end
+      return origHome(...)
+    end
   end
 end
 function T.ghostTick()

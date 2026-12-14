@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 84 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 85 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1497,7 +1497,8 @@ local function mainTick()
     local b = buyPrompt()
     -- never without the money: a short buy makes the server offer the butter for Robux
     local price = SI[pn] and tonumber(SI[pn].price)
-    if price and money() < price then b = nil T.mode = "saving for the " .. tostring(pn) end
+    -- (audit Dec 14: an unreadable price counts as short too - never a buy that could open a Robux offer)
+    if not price or money() < price then b = nil T.mode = "saving for the " .. tostring(pn) end
     if b and b.Enabled then
       SAB.S.running = false
       standUp()
@@ -3177,6 +3178,7 @@ function T.derbyPull()
   QX.asked = nil
   pcall(fireproximityprompt, p)
   T.dp.pulls = T.dp.pulls + 1
+  T.dp.lastAt = os.clock() -- (audit Dec 14: the ghost does not park between pulls - T.ghostBusy)
   task.wait(0.3)
   if QX.asked then -- the game asks before rolling a butter away (RollConfirmAsk): leave it to CHURN
     T.dp.asked = T.dp.asked + 1
@@ -3668,6 +3670,10 @@ local function guildTick(now)
       return true
     end
   end
+  -- (audit Dec 14: with the Derby pulls on CHURN pulls the lever ~every 1.5 s already. This slower pull
+  -- (CHURN stopped 1.6 s, every team tick while a give / buy quest is open) often hit the lever in its
+  -- cooldown and cost Derby pulls. Rolling is CHURN's then.)
+  if T.derbyPullOn() then T.g.msg = "guild quest: the Derby pulls roll for a butter to " .. (buyLeft > 0 and "buy" or "give") return false end
   local lp, w = SAB.QX.lever()
   if lp and w then
     SAB.S.running = false
@@ -4231,8 +4237,12 @@ end
 -- (same pin, character far from where the pin put it last frame), and parking waits 8 s after the last
 -- such move or while a team job (a trade, a Limited, a wrap) is on. Off: getgenv().SAB_TEAM_GHOST = false.
 T.gh = { pauseUntil = 0, lastHold = nil, lastPos = nil, released = 0 }
+-- (audit Dec 14: CHURN pulls the lever through runAction, which unpins BEFORE the move - not seen as a
+-- release - so a FULL ghost parked again between every Derby pull: underground -> surface (nap 0.1) ->
+-- lever (+0.2 s wait) each pull, ~0.3 s of a ~1.5 s cycle, and a teleport every 0.1 s step during the
+-- lever's cooldown. No parking within 8 s of a lever pull.)
 function T.ghostBusy()
-  return os.clock() < T.gh.pauseUntil or (T.tr and T.tr.active) or (T.lim and T.lim.busy) or (T.wrap and T.wrap.busy) or false
+  return os.clock() < T.gh.pauseUntil or (T.dp and os.clock() - (T.dp.lastAt or -1e9) < 8) or (T.tr and T.tr.active) or (T.lim and T.lim.busy) or (T.wrap and T.wrap.busy) or false
 end
 function T.ghostHooks()
   local SAB = G.SAB
@@ -4679,6 +4689,11 @@ function T.goalStep()
   local bp = (a and a:FindFirstChild("BuyPrompt")) or (ph and ph:FindFirstChild("BuyPrompt", true))
   local pn = T.padName and T.padName()
   if not (bp and bp.Enabled and pn) or isLimited(pn) or tostring(pn):find("Crate") then return false end
+  -- (audit Dec 14: the user's rule - never a Robux prompt. A buy the cash does not cover makes the server
+  -- offer the butter for Robux; every other buy here checks the price first, this one did not. A pad
+  -- Mooncake ($1.95e25) on a poorer alt during a goal would have done it. Unknown price = not bought.)
+  local price = SI[pn] and tonumber(SI[pn].price)
+  if not price or money() < price then return false end
   local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
   local wp = a and a.WorldPosition
   if hrp and wp and (hrp.Position - wp).Magnitude > 8 then pcall(function() hrp.CFrame = CFrame.new(wp + Vector3.new(0, 3, 3)) end) task.wait(0.15) end

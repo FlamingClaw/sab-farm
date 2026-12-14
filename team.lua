@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 93 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 94 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -4055,6 +4055,55 @@ local function popupTick()
   end
 end
 T.popupTick = popupTick
+-- (v94, the user Dec 14 15:25: a butter gift turns the receiver's screen white - the game's full-screen
+-- gift reveal (MainGui.GiftRevealGui, opened by its GiftRevealHandler on Remotes.GiftReceived) covers
+-- everything, the script's window too, until popupTick closes it a few seconds later. "Yes block
+-- animation".) The game's own GiftReceived listener is switched off (the gift itself is the server's;
+-- CHURN's own listener still logs it and sends the thanks), and should the reveal open anyway it is hidden
+-- the same frame. Off: getgenv().SAB_TEAM_GIFTANIM = true.
+T.gift = { blocked = 0, hooked = false, hidden = 0 }
+local function isRevealFn(f)
+  local ok, src = pcall(function() return debug.info(f, "s") end)
+  if ok and type(src) == "string" and src:find("GiftReveal", 1, true) then return true end
+  local okE, env = pcall(getfenv, f)
+  local sc = okE and type(env) == "table" and rawget(env, "script")
+  return typeof(sc) == "Instance" and sc.Name:find("GiftReveal", 1, true) ~= nil
+end
+function T.giftHooks()
+  if G.SAB_TEAM_GIFTANIM == true then return false end
+  local did = false
+  local R = RS:FindFirstChild("Remotes")
+  local ev = R and R:FindFirstChild("GiftReceived")
+  if ev and type(getconnections) == "function" then
+    local okC, list = pcall(getconnections, ev.OnClientEvent)
+    for _, c in ipairs(okC and list or {}) do
+      local f = c.Function
+      if f and isRevealFn(f) and c.Enabled ~= false then
+        pcall(function() c:Disable() end)
+        T.gift.blocked = T.gift.blocked + 1
+        did = true
+      end
+    end
+  end
+  if not T.gift.hooked then
+    local pg = LP:FindFirstChild("PlayerGui")
+    local mg = pg and pg:FindFirstChild("MainGui")
+    local g = mg and mg:FindFirstChild("GiftRevealGui")
+    if g and g:IsA("GuiObject") then
+      T.gift.hooked = true
+      if g.Visible then g.Visible = false end
+      g:GetPropertyChangedSignal("Visible"):Connect(function()
+        if g.Visible and G.SAB_TEAM == T and G.SAB_TEAM_GIFTANIM ~= true then
+          g.Visible = false
+          T.gift.hidden = T.gift.hidden + 1
+        end
+      end)
+      did = true
+    end
+  end
+  if did then note(("TEAM: gift reveal blocked (%d game listener(s) off)"):format(T.gift.blocked)) end
+  return did
+end
 
 ---------------------------------------------------------------- Christmas: Elf Jobs and gift wrapping
 -- (v72, the user Dec 12: "a whole new battlepass, Santa's elf jobs ... a whole lot of new things".)
@@ -5219,6 +5268,8 @@ task.spawn(function()
       pcall(T.fpsTick)
       T.stepName = "T.ghostTick"
       pcall(T.ghostTick)
+      T.stepName = "T.giftHooks"
+      pcall(T.giftHooks)
       T.stepName = "T.stripTick"
       local okSt, errSt = pcall(T.stripTick)
       if not okSt then note("TEAM STRIP error: " .. tostring(errSt)) end

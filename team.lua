@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 85 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 86 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -747,6 +747,32 @@ local function altTick()
 end
 
 T.altTick = altTick
+
+-- (audit Dec 14 - the accounts farm all night with nobody home) team.lua pauses CHURN for its own jobs
+-- (S.running = false ... true), and two ways leave it paused for good: a job that errors or hangs between
+-- the two lines (the stall reload then starts a new team.lua that never knew CHURN was paused - stall
+-- files show T.wrapTick, bestPass and T.role hangs), and CHURN's own stop after two failed placements
+-- (S.capHit: its 5-minute retry sits in step(), which only runs while S.running). So CHURN off for 4 min
+-- straight with nothing that should hold it (the user's STOP = AutoStart off, a Limited in hand or on its
+-- way to the main, a pet trade) is switched on again. Off: getgenv().SAB_TEAM_RUNGUARD = false.
+T.rg = { since = nil, n = 0 }
+T.RUNGUARD = 240
+function T.runGuard()
+  local SAB = G.SAB
+  local S = SAB and SAB.S
+  if G.SAB_TEAM_RUNGUARD == false or not (S and S.alive and SAB.CFG) then return false end
+  local hold = S.running or SAB.CFG.AutoStart == false or isLimited(LP:GetAttribute("SquishyEquipped"))
+    or (T.lim and T.lim.busy) or (T.tr and T.tr.active) or (T.feed and T.feed.limPause)
+  if hold then T.rg.since = nil return false end
+  T.rg.since = T.rg.since or os.clock()
+  if os.clock() - T.rg.since < T.RUNGUARD then return false end
+  T.rg.since, T.rg.n = nil, T.rg.n + 1
+  local why = S.capHit and tostring(S.capMsg) or "left paused by a team job that never finished"
+  if S.capHit then S.capAt = -1e9 end -- (its own retry in decide() then runs at once)
+  S.running = true
+  note(("TEAM: CHURN was stopped for %d min (%s) - running again"):format(math.floor(T.RUNGUARD / 60), why))
+  return true
+end
 
 -- crates cost cash to open (a Bake Shop Crate $2.4e20, one every 2 min) and the best butter one rolls
 -- costs its own price ($7.8e21) on the pad: an account that spends its cash opening crates cannot buy
@@ -2606,9 +2632,40 @@ end
 -- Dec 5) older than 2 h, and the decompiled dumps (SAB/dec_*.txt, derbypage.txt) older probes left.
 T.MEMLIMIT = tonumber(G.SAB_TEAM_MEMLIMIT) or 1600
 T.hk = { saveAt = os.clock() + 120, cleanAt = os.clock() + 60 }
+-- (audit Dec 14, the user's rule: nothing may send an account to a PUBLIC server.) altboot sets
+-- S.rejoining = true so CHURN's memory watchdog never rejoins - but CHURN's TeleportInitFailed handler
+-- puts it back to false after ANY failed teleport (a probe's, the game's own). Then, over MemLimit for
+-- 20 s, PF.rejoinSame tries this private server (refused: "Can't join private instance") and 25 s later
+-- CHURN's rejoin() teleports to the game = a public server. In the private-server home the guard is put
+-- back every tick and a memory rejoin only says so (the user rejoins by hand).
+T.mem = { noteAt = -1e9, asked = 0 }
+function T.noRejoin()
+  local SAB = G.SAB
+  if T.homeIsIslands() or not (SAB and SAB.S and SAB.PF and SAB.CFG) then return false end
+  local S, PF = SAB.S, SAB.PF
+  local fixed = false
+  if S.rejoining ~= true then S.rejoining = true fixed = true end
+  if SAB.CFG.Rejoin ~= false then SAB.CFG.Rejoin = false fixed = true end
+  if PF._noRejT ~= T and PF.rejoinSame then
+    PF._noRejT = T
+    PF._origRejoinSame = PF._origRejoinSame or PF.rejoinSame
+    PF.rejoinSame = function(why, ...)
+      if T.homeIsIslands() then return PF._origRejoinSame(why, ...) end
+      T.mem.asked = T.mem.asked + 1
+      if os.clock() - T.mem.noteAt >= 1800 then
+        T.mem.noteAt = os.clock()
+        note("TEAM: " .. tostring(why) .. " - no rejoin (private server: a script rejoin lands in a public one); rejoin by hand if it slows down")
+      end
+      return false
+    end
+  end
+  if fixed then note("TEAM: CHURN's auto rejoin kept off (private server)") end
+  return fixed
+end
 function T.housekeep()
   local SAB = G.SAB
   if not SAB then return end
+  pcall(T.noRejoin)
   if SAB.CFG.MemLimit ~= T.MEMLIMIT then SAB.CFG.MemLimit = T.MEMLIMIT end
   -- (v59, the user Dec 10: "re-enable the guild exp upgrade auto buy by the alts only") switched on once
   -- per alt and saved (SAB/team/gxp_on_<name>.txt remembers it was done: the GUILD XP BUYS switch is
@@ -4102,7 +4159,9 @@ function T.wrapTick()
   if not door and hrp then
     local isl = tonumber(LP:GetAttribute("Island"))
     local c = (isl and T.islandCentre and T.islandCentre(isl)) or Vector3.new(0, 5, 0)
-    pcall(function() LP:RequestStreamAroundAsync(c) end)
+    -- (audit Dec 14: never waited on - v68; stall_SeatOnMyPickle Dec 13 shows this tick hung 291 s)
+    task.spawn(function() pcall(function() LP:RequestStreamAroundAsync(c) end) end)
+    task.wait(2)
     door = findDoor()
   end
   if not (door and hrp) then T.wrap.msg = "no workshop door" return false end
@@ -4354,13 +4413,17 @@ end
 -- Alts: CHURN's "hide game menu" (HideHud) on; it steps aside while a crate waits to be opened
 -- (CHURN finds the crate's Open button only on a showing menu) and comes back after.
 -- Off: getgenv().SAB_TEAM_STRIP = false (nothing is put back until a rejoin), SAB_TEAM_HIDEHUD = false.
-T.strip = { n = 0, sounds = 0, at = 0, on = false, conns = {} }
+T.strip = { n = 0, sounds = 0, at = 0, on = false, conns = {}, snd = setmetatable({}, { __mode = "k" }) }
+T.STRIP_CLS = { Sound = true, ParticleEmitter = true, Beam = true, Trail = true, Fire = true, Smoke = true, Sparkles = true,
+  PointLight = true, SpotLight = true, SurfaceLight = true, Decal = true, Texture = true, SurfaceAppearance = true,
+  MeshPart = true, BillboardGui = true, SurfaceGui = true }
 local STRIP_OFF = { ParticleEmitter = true, Beam = true, Trail = true, Fire = true, Smoke = true, Sparkles = true,
   PointLight = true, SpotLight = true, SurfaceLight = true }
 function T.stripOne(d)
   local ok = pcall(function()
     local cn = d.ClassName
     if cn == "Sound" then
+      T.strip.snd[d] = true -- (the 20 s sweep looks at these only)
       if d.Volume ~= 0 then d.Volume = 0 end
       if d.IsPlaying then d:Stop() T.strip.sounds = T.strip.sounds + 1 end
     elseif STRIP_OFF[cn] then
@@ -4395,7 +4458,9 @@ function T.stripAll()
     -- new things as they come (deferred: the game finishes building them first)
     T.strip.conns[1] = workspace.DescendantAdded:Connect(function(d)
       if G.SAB_TEAM_STRIP == false or G.SAB_TEAM ~= T then return end
-      task.defer(T.stripOne, d)
+      -- (audit Dec 14) a thread only for what stripOne changes: a base streaming in adds thousands of
+      -- plain parts in one frame, and CHURN's own handlers already avoid a thread per part
+      if T.STRIP_CLS[d.ClassName] then task.defer(T.stripOne, d) end
     end)
     T.strip.conns[2] = game:GetService("SoundService").DescendantAdded:Connect(function(d)
       if G.SAB_TEAM ~= T then return end
@@ -4410,8 +4475,11 @@ function T.stripTick()
   if G.SAB_TEAM_STRIP == false or os.clock() < T.strip.at then return false end
   T.strip.at = os.clock() + 20
   if not T.strip.on then return T.stripAll() end
-  for _, root in ipairs({ workspace, game:GetService("SoundService") }) do
-    for _, d in ipairs(root:GetDescendants()) do if d:IsA("Sound") and (d.IsPlaying or d.Volume ~= 0) then T.stripOne(d) end end
+  -- (audit Dec 14) the sounds seen so far (stripAll and new ones), not workspace:GetDescendants() -
+  -- ~145k instances every 20 s on each of 6 clients, one long frame each time
+  for d in pairs(T.strip.snd) do
+    if d.Parent == nil then T.strip.snd[d] = nil
+    elseif d.IsPlaying or d.Volume ~= 0 then T.stripOne(d) end
   end
   return true
 end
@@ -4589,6 +4657,22 @@ function T.campHooks()
     local hrp = c and c:FindFirstChild("HumanoidRootPart")
     if not hrp then return end
     local all, free = CF.logs()
+    if #all == 0 and game.PlaceId ~= T.PLACE_ISLANDS then
+      -- (audit Dec 14) the private server is the game's main place: one campfire near spawn
+      -- (workspace.NightCampfire) whose logs stream in only near it. This hook replaced CHURN's own
+      -- CF.sit, which went over there; with only the island centres here an account whose base is far
+      -- from spawn never sat (the user's rule: everyone at the campfire). Go there as CHURN did - the
+      -- stream request in its own thread (v68: it can hang).
+      local fire = workspace:FindFirstChild("NightCampfire")
+      local okP, fp = pcall(function() return fire:GetPivot().Position end)
+      if not (okP and fp) then CF.nextAt, CF.msg = tick() + 10, "the campfire is not loaded yet" return end
+      if SAB.PF and SAB.PF.unpin then pcall(SAB.PF.unpin, true) end
+      task.spawn(function() pcall(function() LP:RequestStreamAroundAsync(fp, 3) end) end)
+      pcall(function() hrp.CFrame = CFrame.new(fp + Vector3.new(0, 3, 9)) end)
+      local t0 = os.clock()
+      repeat task.wait(0.25) all, free = CF.logs() until #all > 0 or os.clock() - t0 > 6
+      if #all == 0 then CF.nextAt, CF.msg = tick() + 15, "the campfire's logs did not load - trying again soon" return end
+    end
     if #all == 0 then
       local cen = T.islandCentre and T.islandCentre(T.curIsland())
       if cen then task.spawn(function() pcall(function() LP:RequestStreamAroundAsync(cen) end) end) end
@@ -4776,7 +4860,15 @@ function T.stallStep()
   T.fz.reloadAt = os.clock()
   note(("TEAM: my loop has been stuck in %s for %d s - loading team.lua again"):format(tostring(T.stepName), math.floor(quiet)))
   pcall(writefile, DIR .. "/stall_" .. T.me .. ".txt", ("t=%d\nstep=%s\nquiet=%d\n"):format(os.time(), tostring(T.stepName), math.floor(quiet)))
-  local ok, src = pcall(function() return game:HttpGet(T.TEAM_URL .. "?t=" .. math.floor(os.time())) end)
+  -- (audit Dec 14) the fetch in its own thread, at most 60 s: this runs in the watchdog thread, and an
+  -- HttpGet that never returns would end the watchdog for good (nothing restarts it)
+  local ok, src, got = false, nil, false
+  task.spawn(function()
+    ok, src = pcall(function() return game:HttpGet(T.TEAM_URL .. "?t=" .. math.floor(os.time())) end)
+    got = true
+  end)
+  local t0 = os.clock()
+  while not got and os.clock() - t0 < 60 do task.wait(0.5) end
   if not (ok and type(src) == "string" and #src > 1000) then note("TEAM: could not fetch team.lua") return false end
   local f = loadstring(src)
   if not f then note("TEAM: team.lua did not compile") return false end
@@ -5030,6 +5122,8 @@ task.spawn(function()
         end
       end
       if not ok then note("TEAM error: " .. tostring(err)) end
+      T.stepName = "T.runGuard"
+      pcall(T.runGuard)
       T.stepName = "writeMe"
       local okW, errW = pcall(writeMe)
       if not okW and T.lastWriteErr ~= tostring(errW) then T.lastWriteErr = tostring(errW) note("TEAM status write error: " .. T.lastWriteErr) end

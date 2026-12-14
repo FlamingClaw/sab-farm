@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 92 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 93 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1033,7 +1033,10 @@ local function pickAlt(k)
       -- (v43) every alt short of them busy: one with empty hands holds it for its next free station
       -- (a Bakery wax is 7.5 h on 24 stations: one frees every ~19 min), so none waits for a butter;
       -- only when they all hold one does the main glaze-farm with the rest
-      if not a and T.bestOnly and isTop(k) then
+      -- (v93, the user Dec 14 14:32-14:39: the main got Mooncakes into a loop - it gave them to alts with no
+      -- free station "to hold", and those passed them straight back to the main with its free stations.)
+      -- Only an alt that can wax it now; getgenv().SAB_TEAM_ALTHOLD = true puts the v43 holding back.
+      if not a and T.bestOnly and isTop(k) and G.SAB_TEAM_ALTHOLD == true then
         a = most(function(s) return needsBest(s) and tostring(s.claimwait) ~= "true" end)
       end
       if a or isTop(k) then return a end
@@ -1450,7 +1453,12 @@ local function mainTick()
   -- storage), with CHURN's own team switching (wax team to place, glaze team before a finish)
   -- (the stack count may wait on the server: worked out before WaxOk is touched, so CHURN never sees
   -- it empty in between)
-  local mainFirst = T.bestOnly and T.mainWantsBest()
+  -- (v93, the user Dec 14 14:39: "The main should always wax for itself first ... This has been
+  -- established for a while now.") Its stack is full of Mooncakes, but a finish that comes out glazed
+  -- replaces a plain one (120 of 144 plain): every Mooncake it rolls is waxed here while a station is
+  -- free; an alt gets one only when every station here is busy and the alt has one free.
+  -- getgenv().SAB_TEAM_MAINFEEDFIRST = true: the old order (alts short of them first).
+  local mainFirst = T.bestOnly and (G.SAB_TEAM_MAINFEEDFIRST ~= true or T.mainWantsBest())
   if not T.bestOnly then C.WaxOk = (not sushiRoom) and TOP or nil end
   local myFree = freeStations()
   if T.bestOnly then

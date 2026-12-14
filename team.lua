@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 86 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 87 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -367,11 +367,20 @@ pcall(function() local c = require(RS.Modules.ThanksgivingConfig) if tonumber(c.
 -- (v72, Dec 12: the Christmas pass - ChristmasPassAction, attribute ChristmasPassReady, rank 20 free =
 -- ChristmasTreeButter (its freeButter, a Limited by the rule above). Ranks 1-19 are claimed on every
 -- account; rank 20 by the main only for now (an alt never holds a Limited it could not hand over).)
+-- (v85, Dec 14 audit: the alts reach rank 20 too - ~4300 pass points, ~8 days of quests - and skipped
+-- it for good: five Christmas Trees lost. They now claim it the Pecan Pie way, T.claimLimitRank: only with
+-- the main here and free, straight to the main. The claim window is ChristmasPassConfig.claimEndsAt
+-- (Dec 30 08:00 UTC). Off: getgenv().SAB_TEAM_XMASTREE = false.)
+T.xmasClaimEnd = 1798617600
+pcall(function() local c = require(RS.Modules.ChristmasPassConfig) if tonumber(c.claimEndsAt) then T.xmasClaimEnd = tonumber(c.claimEndsAt) end end)
+T.xmasAt = 0
 function T.claimXmas()
   local n = tonumber(LP:GetAttribute("ChristmasPassReady")) or 0
   if n <= 0 then return 0 end
   local r = RS.Remotes:FindFirstChild("ChristmasPassAction")
   if not r then return 0 end
+  -- (v85: with only rank 20 left the attribute stays at 1 - the state is read once a minute, not every tick)
+  if T.role ~= "main" and os.clock() < T.xmasAt then return 0 end
   if T.role == "main" then
     local ok, res = pcall(function() return r:InvokeServer("claimAll") end)
     if ok and type(res) == "table" and res.ok then
@@ -394,6 +403,10 @@ function T.claimXmas()
     end
   end
   if got > 0 then T.claimed = T.claimed + got note("TEAM: claimed " .. got .. " Christmas pass rank reward(s)") end
+  if T.role == "alt" and (tonumber(st.rank) or 0) >= 20 and not (claimed[20] or claimed["20"]) then
+    T.xmasAt = os.clock() + 60
+    if G.SAB_TEAM_XMASTREE ~= false then T.claimLimitRank(r, 20, T.xmasClaimEnd) end
+  end
   return got
 end
 local function claimRanks()
@@ -2582,32 +2595,36 @@ local function limitedToMain()
 end
 T.limitedToMain = limitedToMain
 -- rank 20 (Pecan Pie) on an alt: only with the main here, its hands free and no other Limited on the way
-function T.claimPecan(r)
-  if T.role ~= "alt" or not T.claimAltPecan or os.time() >= T.passClaimEnd then return end
+function T.claimPecan(r) return T.claimLimitRank(r, 20, T.passClaimEnd) end
+-- (v85) a pass's Limited rank reward (Thanksgiving's Pecan Pie, Christmas's Christmas Tree): rank `rank`
+-- of the pass behind remote r while its claim window is open. In the window's last 24 h the main's full
+-- hands no longer hold the claim back (mainTick empties them for a Limited on its way).
+function T.claimLimitRank(r, rank, claimEnd)
+  if T.role ~= "alt" or not T.claimAltPecan or os.time() >= claimEnd then return end
   if os.clock() < (T.lim.claimAt or 0) then return end
   T.lim.claimAt = os.clock() + 30
   local held = LP:GetAttribute("SquishyEquipped")
   local main, st = mainHere()
   local why
   if not main or not (st and st.fresh) then why = "the main is not here"
-  elseif st.holding and st.holding ~= "" then why = "the main's hands are full"
+  elseif st.holding and st.holding ~= "" and not (os.time() >= claimEnd - 86400 and not isLimited(st.holding)) then why = "the main's hands are full"
   elseif T.tr.active then why = "a pet trade is on"
   elseif held and held ~= "" then why = "this account's hands are full"
   else
     for _, s in ipairs(T.peers()) do if s.fresh and isLimited(s.holding) then why = s.name .. " is bringing one already" end end
   end
-  if why then T.lim.msg = "rank 20 waits: " .. why T.lim.waitAt = os.clock() return end
+  if why then T.lim.msg = "rank " .. rank .. " waits: " .. why T.lim.waitAt = os.clock() return end
   T.lim.waitAt = nil
   local SAB = G.SAB
   SAB.S.running = false
   local t0 = os.clock()
   while SAB.S.busy and os.clock() - t0 < 15 do task.wait(0.2) end
   held = LP:GetAttribute("SquishyEquipped")
-  if SAB.S.busy or (held and held ~= "") then SAB.S.running = true T.lim.msg = "rank 20 waits: the farm was busy" return end
-  local ok, res = pcall(function() return r:InvokeServer("claim", 20, "free") end)
+  if SAB.S.busy or (held and held ~= "") then SAB.S.running = true T.lim.msg = "rank " .. rank .. " waits: the farm was busy" return end
+  local ok, res = pcall(function() return r:InvokeServer("claim", rank, "free") end)
   if not (ok and type(res) == "table" and res.ok) then
     SAB.S.running = true
-    note("TEAM LIMITED: rank 20 claim refused: " .. tostring(type(res) == "table" and (res.reason or res.text) or res))
+    note("TEAM LIMITED: rank " .. rank .. " claim refused: " .. tostring(type(res) == "table" and (res.reason or res.text) or res))
     return
   end
   T.claimed = T.claimed + 1
@@ -2615,10 +2632,10 @@ function T.claimPecan(r)
   repeat task.wait(0.2) until isLimited(LP:GetAttribute("SquishyEquipped")) or os.clock() - t0 > 8
   local got = LP:GetAttribute("SquishyEquipped")
   if isLimited(got) then
-    note("TEAM LIMITED: claimed rank 20 - " .. tostring(got) .. " is in hand, taking it to the main")
+    note("TEAM LIMITED: claimed rank " .. rank .. " - " .. tostring(got) .. " is in hand, taking it to the main")
     limitedToMain()
   else
-    note("TEAM LIMITED: claimed rank 20 - the butter did not come to the hand (" .. tostring(got) .. ")")
+    note("TEAM LIMITED: claimed rank " .. rank .. " - the butter did not come to the hand (" .. tostring(got) .. ")")
     SAB.S.running = true
   end
   T.refreshPass()
@@ -4110,6 +4127,11 @@ end
 -- most Snowflakes first. Once a day per account, not during the campfire, a trade or with something in hand.
 T.wrap = { at = 0, day = -1, done = 0, msg = "" }
 local WRAP_NEVER = { Carnival = true, Limited = true }
+-- (Dec 14 audit: a stack that fills with Mooncakes pushes its Funnel Cakes into storage, where they earn
+-- nothing - and Carnival was never wrapped. The lower stored butters run out within days (trashgame6o9 had
+-- ~1800 Snowflakes' worth on Dec 12), the main had nothing to wrap at all, and the 5000 prize needs the
+-- supply.) Carnival butters are wrapped LAST: only what is left of the day's 300 after everything below
+-- them. Off: getgenv().SAB_TEAM_WRAPCARNIVAL = false.
 function T.wrapPick(rows)
   local list = {}
   for _, row in ipairs(rows or {}) do
@@ -4119,11 +4141,14 @@ function T.wrapPick(rows)
     local rar = type(e) == "table" and e.rarity or row.rarity
     local wantIx = G.SAB and G.SAB.IX and G.SAB.IX.want and G.SAB.IX.want(n)
     if (tonumber(row.count) or 0) > 0 and not isLimited(n) and not GOOD[k] and not T.TIER[k] and k ~= BEST
-      and not WRAP_NEVER[tostring(rar)] and rar ~= BESTRAR and not wantIx and type(e) == "table" then
-      list[#list + 1] = { name = n, count = tonumber(row.count), flakes = tonumber(row.snowflakes) or 1 }
+      and (not WRAP_NEVER[tostring(rar)] or (rar == "Carnival" and G.SAB_TEAM_WRAPCARNIVAL ~= false))
+      and rar ~= BESTRAR and not wantIx and type(e) == "table" then
+      list[#list + 1] = { name = n, count = tonumber(row.count), flakes = tonumber(row.snowflakes) or 1, last = rar == "Carnival" }
     end
   end
-  table.sort(list, function(a, b) if a.flakes ~= b.flakes then return a.flakes > b.flakes end return a.count > b.count end)
+  table.sort(list, function(a, b)
+    if a.last ~= b.last then return not a.last end
+    if a.flakes ~= b.flakes then return a.flakes > b.flakes end return a.count > b.count end)
   return list
 end
 function T.wrapTick()
@@ -4231,32 +4256,70 @@ end
 T.snow = { at = 0, msg = "", bought = 0 }
 local XmasCfg
 pcall(function() XmasCfg = require(RS.Modules.ChristmasConfig) end)
-function T.snowPlan(role, flakes, now)
-  if not XmasCfg then return nil end
-  local by = XmasCfg.byId or {}
-  local function open(id) local it = by[id] return type(it) == "table" and (tonumber(it.opensAt) or 0) <= now and it end
-  local order = role == "main" and { "Potion60", "Potion30" } or { "GoldenPull5", "GoldenPull3", "GoldenPull1" }
-  for _, id in ipairs(order) do
-    local it = open(id)
-    if it and flakes >= (tonumber(it.price) or 1e18) then return id, it end
+T.xmasCfg = XmasCfg
+-- (v85, Dec 14 audit: "spend wisely" - the old plan took the first affordable item in its list, so an alt
+-- bought a single Golden Pull (400) every time 400 came in and never got to 1100 / 1700: the 3- and 5-packs
+-- (367 / 340 a pull) were never bought, ~15% fewer pulls. Now: of the open items in the role's list the
+-- one with the lowest price per pull (per potion minute) is saved for; in the shop's last day whatever is
+-- affordable, best value first. A cash potion is only bought when none is running (DailyBoostEndsAt), so
+-- a second one never overlaps the first.) getgenv().SAB_TEAM_SNOWPLAN = { main = "pulls" | "potions" |
+-- "none" | { ids }, alt = ..., <Name> = ... } overrides the lists.
+T.SNOW_LISTS = { potions = { "Potion60", "Potion30" }, pulls = { "GoldenPull5", "GoldenPull3", "GoldenPull1" }, none = {} }
+T.SNOW_DEFAULT = { main = "potions", alt = "pulls" }
+T.SNOW_LASTCALL = 86400
+local SNOW_UNITS = { Potion60 = 60, Potion30 = 30, GoldenPull5 = 5, GoldenPull3 = 3, GoldenPull1 = 1 }
+function T.snowList(role, who)
+  local o = G.SAB_TEAM_SNOWPLAN
+  local c = type(o) == "table" and (o[who or ""] or o[role]) or nil
+  c = c or T.SNOW_DEFAULT[role] or "none"
+  if type(c) == "table" then return c end
+  return T.SNOW_LISTS[tostring(c)] or {}
+end
+function T.snowPlan(role, flakes, now, who)
+  local cfg = T.xmasCfg
+  if not cfg then return nil end
+  local by = cfg.byId or {}
+  local open = {}
+  for _, id in ipairs(T.snowList(role, who)) do
+    local it = by[id]
+    if type(it) == "table" and (tonumber(it.opensAt) or 0) <= now and tonumber(it.price) then
+      local rw = type(it.reward) == "table" and it.reward or {}
+      local units = tonumber(rw.count) or tonumber(rw.minutes) or SNOW_UNITS[id] or 1
+      open[#open + 1] = { id = id, it = it, price = tonumber(it.price), per = tonumber(it.price) / math.max(1, units) }
+    end
   end
-  return nil
+  if #open == 0 then return nil, "nothing open to buy" end
+  table.sort(open, function(a, b) if a.per ~= b.per then return a.per < b.per end return a.price < b.price end)
+  if flakes >= open[1].price then return open[1].id, open[1].it end
+  if now >= (tonumber(cfg.endsAt) or math.huge) - T.SNOW_LASTCALL then
+    for _, o in ipairs(open) do if flakes >= o.price then return o.id, o.it end end
+  end
+  return nil, ("saving for %s (%d/%d)"):format(open[1].id, flakes, open[1].price)
 end
 function T.snowTick()
   if G.SAB_TEAM_SNOW == false or os.clock() < T.snow.at then return false end
   T.snow.at = os.clock() + 90
   local r = RS.Remotes:FindFirstChild("ChristmasAction")
-  if not (r and XmasCfg) then return false end
+  local cfg = T.xmasCfg
+  if not (r and cfg) then return false end
   local now = workspace:GetServerTimeNow()
-  if now >= (tonumber(XmasCfg.endsAt) or 0) then return false end
-  if (LP:GetAttribute("SnowflakesTotal") or 0) >= (tonumber(XmasCfg.prizeAt) or 1e18) and LP:GetAttribute("SnowflakesPrizeClaimed") ~= true then
+  if now >= (tonumber(cfg.endsAt) or 0) then return false end
+  if (LP:GetAttribute("SnowflakesTotal") or 0) >= (tonumber(cfg.prizeAt) or 1e18) and LP:GetAttribute("SnowflakesPrizeClaimed") ~= true then
     local ok, res = pcall(function() return r:InvokeServer("prize") end)
-    note("TEAM SNOWFLAKES: free prize claimed (" .. tostring(type(res) == "table" and res.text or res) .. ")")
-    return true
+    local okr = ok and type(res) == "table" and res.ok == true
+    -- (v85: a refusal was logged as claimed and asked again every 90 s)
+    if not okr then T.snow.at = os.clock() + 600 end
+    note("TEAM SNOWFLAKES: free prize " .. (okr and "claimed" or "refused") .. " (" .. tostring(type(res) == "table" and (res.text or res.reason) or res) .. ")")
+    return okr
   end
   local flakes = tonumber(LP:GetAttribute("Snowflakes")) or 0
-  local id, it = T.snowPlan(T.role, flakes, now)
-  if not id then T.snow.msg = flakes .. " Snowflakes, saving" return false end
+  local id, it = T.snowPlan(T.role, flakes, now, T.me)
+  if not id then T.snow.msg = flakes .. " Snowflakes, " .. tostring(it or "saving") return false end
+  local rw = type(it.reward) == "table" and it.reward or {}
+  if (rw.kind == "potion" or tostring(id):find("^Potion")) and (tonumber(LP:GetAttribute("DailyBoostEndsAt")) or 0) > now + 30 then
+    T.snow.msg = flakes .. " Snowflakes - a cash potion is running, the next one after it"
+    return false
+  end
   local ok, res = pcall(function() return r:InvokeServer("buy", id, 1) end)
   if ok and type(res) == "table" and res.ok then
     T.snow.bought = T.snow.bought + 1

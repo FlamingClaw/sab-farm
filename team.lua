@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 82 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 83 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -222,6 +222,7 @@ local function writeMe()
     "glaze=" .. tostring(T.glazeHere == true),
     -- (v81) the island of this account's own plot, for the campfire plan
     "home=" .. tostring(T.homeIsland and T.homeIsland() or ""),
+    "srv=" .. tostring(T.serverKind and T.serverKind() or ""),
   }
   pcall(writefile, DIR .. "/" .. T.me .. ".txt", table.concat(L, "\n"))
 end
@@ -4419,6 +4420,7 @@ function T.nightSeats(isl)
 end
 -- which island's fire this account sits at
 function T.campIsland()
+  if game.PlaceId ~= T.PLACE_ISLANDS then return nil end
   local mine = T.homeIsland()
   if G.SAB_TEAM_CAMPPLAN == false or not mine then return mine end
   local all = { { name = T.me, role = T.role, home = mine } }
@@ -4453,6 +4455,7 @@ function T.campTravel(force)
     if T.camp.went then T.camp.went = nil T.home.at = 0 end
     return false
   end
+  if game.PlaceId ~= T.PLACE_ISLANDS then return false end
   local want = T.campIsland()
   local now = T.curIsland()
   if not want or want == now or os.clock() < T.camp.travelAt then return false end
@@ -4653,6 +4656,17 @@ end
 -- public server himself has no marker and stays. Never with a Limited in hand (that waits for the user).
 -- Off: getgenv().SAB_TEAM_UNFREEZE = false.
 T.PLACE_MAIN, T.PLACE_ISLANDS = 80959592833753, 97201694246494
+-- (v83, the user Dec 14 02:13: 6 accounts, all in his private server "Dee's server" - no guild Islands
+-- any more.) Home = the private server: no Islands trips, and nothing ever teleports an account out
+-- (a script can only reach a PUBLIC server - "Can't join private instance through specific joins" - so
+-- a teleport would strand it). getgenv().SAB_TEAM_HOME = "islands" puts the v80 Islands logic back.
+function T.homeIsIslands() return G.SAB_TEAM_HOME == "islands" end
+function T.serverKind()
+  if game.PlaceId == T.PLACE_ISLANDS then return "islands" end
+  local ok, id = pcall(function() return game.PrivateServerId end)
+  if ok and type(id) == "string" and id ~= "" then return "private" end
+  return "public"
+end
 T.fz = { miss = 0, tries = 0, lastTry = -1e9, msg = "" }
 local function fzMark() return DIR .. "/goislands_" .. T.me .. ".txt" end
 function T.freezeStep(answered)
@@ -4666,6 +4680,12 @@ function T.freezeStep(answered)
   F.msg = ("the server did not answer (%d of 3)"):format(F.miss)
   note("TEAM FROZEN? " .. F.msg)
   if F.miss < 3 or G.SAB_TEAM_UNFREEZE == false then return false end
+  if not T.homeIsIslands() then
+    -- (v83) a rejoin from a script lands in a public server: stay, the user rejoins it by hand
+    if F.miss == 3 then note("TEAM FROZEN: the server stopped answering - this account needs a manual rejoin to the private server") end
+    F.msg = "frozen - needs a manual rejoin (private server)"
+    return false
+  end
   if isLimited(LP:GetAttribute("SquishyEquipped")) then
     F.msg = "frozen with a Limited in hand - not rejoining (the user)"
     note("TEAM FROZEN: holding a Limited - not rejoining")
@@ -4709,6 +4729,7 @@ end
 T.isl = { at = 0, tries = 0, msg = "" }
 T.loadedAt = os.clock()
 function T.islandsTick()
+  if not T.homeIsIslands() then return T.privateTick() end
   if G.SAB_TEAM_ISLANDS == false or game.PlaceId == T.PLACE_ISLANDS then T.isl.msg = "" return false end
   if os.clock() - T.loadedAt < 45 or os.clock() < T.isl.at or T.tr.active then return false end
   if isLimited(LP:GetAttribute("SquishyEquipped")) then return false end
@@ -4723,8 +4744,25 @@ function T.islandsTick()
   note("TEAM: not in the guild's Islands - going there (" .. txt .. ")")
   return ok and type(res) == "table" and res.ok == true
 end
+-- (v83) home = the private server: outside it (a public server or the guild's Islands) the account keeps
+-- farming where it is and says so loudly - in its status (srv=) and the log every 10 min - because
+-- only the user can put it back (the private server link). Nothing teleports.
+T.srvAt = -1e9
+function T.privateTick()
+  local k = T.serverKind()
+  T.srv = k
+  if k == "private" then T.isl.msg = "" return false end
+  if os.clock() - T.loadedAt < 45 then return false end
+  T.isl.msg = "NOT in the private server (" .. k .. ") - rejoin it with the private server link"
+  if os.clock() - T.srvAt >= 600 then
+    T.srvAt = os.clock()
+    note("TEAM: " .. T.isl.msg)
+  end
+  return false
+end
 -- after a frozen rejoin: on to the guild's Islands (true = the game said it is sending us)
 function T.islandsBack()
+  if not T.homeIsIslands() then return false end
   local ok, body = pcall(readfile, fzMark())
   local t = ok and tonumber(tostring(body):match("t=(%d+)"))
   if not t then return false end

@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 91 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 92 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -3596,96 +3596,6 @@ function T.questSlots()
   end
   return false
 end
--- (v90, the user Dec 14 13:53: "my main doesn't have as many glazes as I expect" - by hand he got +3 glazed
--- Mooncakes, overnight the script hardly any.) Found live: the team switching is right (glaze team on 45 s
--- before every finish, back after), but the main's stack is FULL (150/150, 144 Mooncakes): a wax that
--- finishes with no room goes to storage, and there it is never glazed - the main had 177 plain Mooncakes in
--- storage and not one glazed (stored Funnel Cakes keep theirs, so storage keeps glazes; the roll happens
--- only on the way into the stack). So while the glaze team covers a finishing wax of the best butter and
--- the stack is full, one PLAIN best butter (the highest one, never a Limited or a glazed one) goes to
--- storage: the finish lands in the stack and gets its glaze roll. Glazed = an upgrade; plain = the same as
--- before. If the slot is still empty afterwards (the finish went elsewhere) a plain one comes back from
--- storage. Cost: ~45 s of one butter's income per finish. Off: getgenv().SAB_TEAM_GLAZESLOT = false.
-T.gs = { opened = {}, openN = 0, pending = nil, at = 0, glazed = 0, plain = 0, msg = "" }
-local function glazedCount(st)
-  local n = 0
-  for _, e in ipairs(st.entries or {}) do if (e.glaze or "") ~= "" then n = n + 1 end end
-  return n
-end
-function T.glazeSlotStep()
-  local SAB = G.SAB
-  local TM = SAB and SAB.TM
-  if G.SAB_TEAM_GLAZESLOT == false or not TM or not BEST then return false end
-  if T.role ~= "main" and (T.qs.want or 0) > 0 then return false end -- the alts' quest slots own the room then
-  local GS = T.gs
-  local g = TM.glazeFor
-  if g and g.id and not GS.opened[g.id] and key(g.name) == BEST then
-    GS.opened[g.id] = true
-    GS.openN = GS.openN + 1
-    if GS.openN > 300 then GS.opened, GS.openN = { [g.id] = true }, 1 end
-    local v = esCall("State")
-    local st = v and v.state
-    if not st or type(st.entries) ~= "table" then return false end
-    local cap = tonumber(st.capacity) or 150
-    if #st.entries < cap then return false end -- room already: the finish goes in by itself
-    for i = #st.entries, 1, -1 do
-      local e = st.entries[i]
-      if key(e.name) == BEST and (e.glaze or "") == "" and not e.limited then
-        local r = esCall("Store", { index = i, name = e.name, glaze = "" })
-        if r and r.ok then
-          GS.pending = { id = g.id, st = g.st, before = glazedCount(st), at = os.clock() }
-          GS.msg = "slot open for station " .. tostring(g.st and g.st.Name)
-          note(("TEAM GLAZE SLOT: a plain %s to storage - station %s finishes into the stack (glaze roll)"):format(tostring(BESTNAME), tostring(g.st and g.st.Name)))
-          return true
-        end
-        break
-      end
-    end
-    return false
-  end
-  local P = GS.pending
-  if P and (TM.glazeFor == nil or TM.glazeFor.id ~= P.id) and os.clock() - P.at > 3 then
-    -- the cover is over: wait for the station to clear, then see what landed
-    local still = P.st and P.st.Parent and P.st:GetAttribute("PourId") == P.id
-    if still and os.clock() - P.at < 240 then return false end
-    task.wait(2)
-    GS.pending = nil
-    local v = esCall("State")
-    local st = v and v.state
-    if not st then return false end
-    local cap = tonumber(st.capacity) or 150
-    local now = glazedCount(st)
-    if now > P.before then
-      GS.glazed = GS.glazed + 1
-      note(("TEAM GLAZE SLOT: GLAZED - %d glazed in the stack now (%d this session)"):format(now, GS.glazed))
-    else
-      GS.plain = GS.plain + 1
-    end
-    local room = cap - #st.entries
-    if room > 0 then
-      local back = 0
-      for _, e in ipairs(st.stored or {}) do
-        if back < room and key(e.name) == BEST and (e.glaze or "") == "" and not e.unwaxed then
-          local amt = math.min(tonumber(e.count) or 1, room - back)
-          local r = esCall("Place", { index = e.index, name = e.name, glaze = "", unwaxed = false, amount = amt })
-          if r and r.ok then back = back + (tonumber(r.placedCount) or amt) end
-        end
-      end
-      if back > 0 then note(("TEAM GLAZE SLOT: %d plain %s back from storage (the slot stayed empty)"):format(back, tostring(BESTNAME))) end
-    end
-    GS.msg = ("%d glazed / %d plain finishes"):format(GS.glazed, GS.plain)
-    T.fill.at = -1e9
-    return true
-  end
-  return false
-end
-function T.glazeSlotLoop()
-  while T.alive and G.SAB_TEAM == T do
-    local ok, err = pcall(T.glazeSlotStep)
-    if not ok then note("TEAM GLAZE SLOT error: " .. tostring(err)) task.wait(5) end
-    task.wait(0.5)
-  end
-end
 local function cascadeTick()
   -- (best only: no junk is handed around for cash)
   if T.role ~= "alt" or not T.up.max or T.bestOnly then return false end
@@ -5216,7 +5126,6 @@ task.spawn(function()
   task.spawn(T.showerLoop)
   task.spawn(T.goalLoop)
   task.spawn(T.holdPullLoop)
-  task.spawn(T.glazeSlotLoop)
   while T.alive and G.SAB_TEAM == T do
     local SAB = G.SAB
     if SAB and SAB.S and SAB.S.alive and T.role == "alt" and isLimited(LP:GetAttribute("SquishyEquipped")) then

@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 94 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 95 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -2700,7 +2700,7 @@ function T.housekeep()
   -- per alt and saved (SAB/team/gxp_on_<name>.txt remembers it was done: the GUILD XP BUYS switch is
   -- the user's again after that). The main's guild points stay the user's (never on there).
   -- (v63: the main too - the user Dec 10 19:09, "use the mains guild points as u see fit")
-  if T.role == "alt" or T.role == "main" then
+  if (T.role == "alt" or T.role == "main") and not T.guildSave() then
     local mark = DIR .. "/gxp_on_" .. T.me .. ".txt"
     local okF, body = pcall(readfile, mark)
     if not (okF and type(body) == "string" and body ~= "") then
@@ -3865,7 +3865,15 @@ function T.bankNeed(Cn)
   end
   return need
 end
+-- (v95, the user Dec 15 11:12: "none of the alts buy any guild stuff from the shop or any guild points
+-- donated, i want all guild point saving") alts keep every Guild Point: no bank donations, no guild shop
+-- buys (XP gifts, perks), GUILD XP BUYS switched off. 11:13: "including the main it should also save".
+-- Every account. Off: SAB_TEAM_GUILDSAVE = false.
+function T.guildSave()
+  return G.SAB_TEAM_GUILDSAVE ~= false
+end
 function T.guildBank()
+  if T.guildSave() then return end
   local Cn = T.clan
   if G.SAB_TEAM_GUILDBANK == false or not Cn.inClan or type(Cn.bank) ~= "table" or os.clock() < T.bankT.at then return end
   T.bankT.at = os.clock() + 60
@@ -3920,6 +3928,11 @@ function T.guildBank()
   end
 end
 local function guildShop()
+  if T.guildSave() then
+    local C = G.SAB and G.SAB.CFG
+    if C and C.GuildXpBuy == true then C.GuildXpBuy = false T.hk.saveAt = 0 note("TEAM: guild points saved - no donations or guild shop buys") end
+    return
+  end
   local Cn = T.clan
   if not Cn.inClan or T.shopOff or os.clock() < T.g.shopAt then return end
   if T.bankDonating then return end -- (v62: the points go to the guild bank first)

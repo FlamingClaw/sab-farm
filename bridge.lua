@@ -306,7 +306,7 @@ local function setStatus(s, color)
   -- the console gets the connection line and problems only (warnings), no routine "running"/"done"
   -- (Dec 17: Real's print/warn don't reach the dev console - TestService does)
   local TS = game:GetService("TestService")
-  if s:sub(1, 16) == "Claude connected" then pcall(function() TS:Message("[Bridge] " .. s) end)
+  if s:sub(1, 16) == "Claude connected" then pcall(function() TS:Message(s) end)
   elseif color == RED or (color == AMBER and s:sub(1, 8) ~= "running ") then
     pcall(function() TS:Warn(false, "[Bridge] " .. s) end)
   end

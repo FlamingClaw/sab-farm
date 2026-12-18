@@ -248,6 +248,8 @@ pill.Position = UDim2.new(0.5, -125, 0, 6)
 pill.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
 pill.BackgroundTransparency = 0.15
 pill.Active = true
+-- (Dec 17, the user: no status pill on screen - the bridge status goes to the dev console (F9) only)
+pill.Visible = false
 pill.Parent = gui
 Instance.new("UICorner", pill).CornerRadius = UDim.new(0, 8)
 local lbl = Instance.new("TextLabel")
@@ -296,12 +298,14 @@ function B.stop()
 end
 xb.MouseButton1Click:Connect(B.stop)
 
+local GREEN, RED, AMBER = Color3.fromRGB(25, 90, 50), Color3.fromRGB(120, 30, 30), Color3.fromRGB(120, 90, 20)
 local function setStatus(s, color)
   B.last = s
   lbl.Text = "Bridge: " .. s
   pill.BackgroundColor3 = color or Color3.fromRGB(30, 30, 40)
+  if s:sub(1, 8) == "running " then return end -- the "done" line follows
+  if color == RED then warn("[Bridge] " .. s) else print("[Bridge] " .. s) end
 end
-local GREEN, RED, AMBER = Color3.fromRGB(25, 90, 50), Color3.fromRGB(120, 30, 30), Color3.fromRGB(120, 90, 20)
 
 local function askToken(reason)
   local done = false
@@ -531,7 +535,7 @@ tspawn(function()
     end
     return
   end
-  setStatus("connected as " .. LP.Name, GREEN)
+  setStatus("Claude connected (" .. LP.Name .. ")", GREEN)
 
   local fails = 0
   while B.alive do

@@ -303,8 +303,9 @@ local function setStatus(s, color)
   B.last = s
   lbl.Text = "Bridge: " .. s
   pill.BackgroundColor3 = color or Color3.fromRGB(30, 30, 40)
-  if s:sub(1, 8) == "running " then return end -- the "done" line follows
-  if color == RED then warn("[Bridge] " .. s) else print("[Bridge] " .. s) end
+  -- the console gets the connection line and problems only (warnings), no routine "running"/"done"
+  if s:sub(1, 16) == "Claude connected" then print("[Bridge] " .. s)
+  elseif color == RED or (color == AMBER and s:sub(1, 8) ~= "running ") then warn("[Bridge] " .. s) end
 end
 
 local function askToken(reason)

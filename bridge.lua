@@ -304,8 +304,12 @@ local function setStatus(s, color)
   lbl.Text = "Bridge: " .. s
   pill.BackgroundColor3 = color or Color3.fromRGB(30, 30, 40)
   -- the console gets the connection line and problems only (warnings), no routine "running"/"done"
-  if s:sub(1, 16) == "Claude connected" then print("[Bridge] " .. s)
-  elseif color == RED or (color == AMBER and s:sub(1, 8) ~= "running ") then warn("[Bridge] " .. s) end
+  -- (Dec 17: Real's print/warn don't reach the dev console - TestService does)
+  local TS = game:GetService("TestService")
+  if s:sub(1, 16) == "Claude connected" then pcall(function() TS:Message("[Bridge] " .. s) end)
+  elseif color == RED or (color == AMBER and s:sub(1, 8) ~= "running ") then
+    pcall(function() TS:Warn(false, "[Bridge] " .. s) end)
+  end
 end
 
 local function askToken(reason)

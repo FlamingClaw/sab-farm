@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 100 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 101 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -2228,7 +2228,7 @@ local function mainFuse()
   local owed = owedRead()
   local myGoal = mainGoal()
   local function fuse(ids, name, v, nv, why)
-    TM.editing, TM.editingSince = true, os.clock()
+    TM.editing, TM.editingSince = true, (type(tick) == "function") and tick() or os.clock() -- (Dec 24: CHURN's clock; with os.clock its 120 s limit was over at once)
     local r = PX.call("fuse", { ids = ids })
     TM.editing, TM.nextTry = false, 0
     if type(r) == "table" and r.ok then
@@ -3299,12 +3299,37 @@ function T.derbyDue()
   end
   return true
 end
+-- (Dec 24, measured on the alts: a pull every 1.30 s, of which 0.29 s the lever stood ready and nobody
+-- pulled - looked at only every 0.13-0.2 s. The lever takes ~1.0 s with the roll speed pets, not 2.4.) The
+-- pull now waits for the lever frame by frame (0.8 s at most). Off: getgenv().SAB_TEAM_FASTPULL = false.
+-- What the last roll gave is known ~1 s before it is on the pad (SquishyRollAnimation, CHURN's EV): a
+-- butter the farm wants is never rolled away in that gap.
+function T.rollWanted()
+  local SAB = G.SAB
+  local pn = padName()
+  local tk = (type(tick) == "function") and tick or os.clock
+  local EV = SAB.EV
+  local rn = EV and EV.name and tk() - (EV.at or 0) < 4 and EV.name or nil
+  for _, n in ipairs({ pn or false, rn or false }) do
+    if n and (isLimited(n) or (SAB.IX and SAB.IX.want and SAB.IX.want(key(n))) or (SAB.CFG.Targets or {})[key(n)]) then return n end
+  end
+  return nil
+end
 function T.derbyPull()
   local SAB = G.SAB
   local QX = SAB.QX
+  local fast = G.SAB_TEAM_FASTPULL ~= false
   local p, w = QX.lever()
   if not (p and w and w:IsA("BasePart")) then T.dp.nextAt = os.clock() + 60 return end
-  if not p.Enabled then T.dp.nextAt = os.clock() + 0.1 return end -- the last roll is still landing (~2.4 s)
+  if fast and not p.Enabled then
+    local t0 = os.clock()
+    while not p.Enabled and os.clock() - t0 < 0.8 do task.wait() end
+  end
+  if not p.Enabled then T.dp.nextAt = os.clock() + 0.1 return end -- the last roll is still landing
+  if fast then -- (looked at again: this may be up to 0.8 s after CHURN asked)
+    local held = LP:GetAttribute("SquishyEquipped")
+    if (held and held ~= "") or not SAB.S.running or T.tr.active or T.rollWanted() then return end
+  end
   local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
   if not hrp then return end
   if seated() then standUp() task.wait(0.3) end
@@ -3324,7 +3349,7 @@ function T.derbyPull()
     note(("TEAM DERBY: the game asks before rolling away %s - no lever pulls for 2 min"):format(tostring(QX.asked)))
     return
   end
-  T.dp.nextAt = os.clock() + 0.1
+  T.dp.nextAt = os.clock() + (fast and 0 or 0.1)
 end
 -- the hooks into CHURN (its step() looks QX.pullDue / QX.pull / CF.due up on every call). The
 -- originals are kept on the tables, so a reloaded team.lua wraps them and not the last wrapper.

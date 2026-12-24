@@ -1,9 +1,9 @@
--- CHURN v40 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
+-- CHURN v41 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
 -- It buys ONLY the butters ticked in the BUTTERS tab (or what Auto Index / Best butter want), and it
 -- checks what is actually in your hands before waxing anything, so a butter someone gifts you is never
 -- placed. It never spends Robux: every Robux prompt is dropped while it runs. Limited butters are waxed
 -- only on CFG.MainAccount. With team.lua (loaded by altboot.lua) several accounts work as one team.
-local VERSION = "v40"
+local VERSION = "v41"
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local function toast(msg)
@@ -1167,9 +1167,10 @@ function TM.place()
     if CFG.Teams and CFG.TeamWax ~= "" then
         TM.placing = true
         local t0 = now()
+        local worn = TM.current(nil, CFG.TeamWax) == CFG.TeamWax -- (on since before the buy: nothing to wait for)
         while S.alive and TM.current(nil, CFG.TeamWax) ~= CFG.TeamWax and now() - t0 < 5 do nap(0.1) end
         if TM.current(nil, CFG.TeamWax) == CFG.TeamWax then
-            nap(0.3)
+            if not (worn and genv.SAB_EARLYWAX ~= false) then nap(0.3) end
         else
             note("wax team did not come on in time - placing anyway")
         end
@@ -2260,6 +2261,15 @@ function TM.finishedOne(w, before)
             cnt and (" (stack " .. cnt .. "/" .. tostring(cap) .. ")") or ""))
     end
 end
+-- (Dec 24) A help never takes a wax under 60 s (ClanConfig.help.leftSeconds), so nothing makes a wax jump
+-- through the last 60 s: 20 s of glaze-team time (~15 s on the clock) is plenty for a switch that takes about
+-- a second, and the farm team (money, luck, find) stays on ~20 s longer at every finish.
+-- getgenv().SAB_GLAZELEAD = n for another cap, false = the setting as it is (45).
+function TM.lead()
+    local cap = genv.SAB_GLAZELEAD
+    if cap == false then return CFG.GlazeLead end
+    return math.min(CFG.GlazeLead, tonumber(cap) or 20)
+end
 function TM.tick()
     TM.list = TM.waxes()
     if TM.editing and now() - (TM.editingSince or now()) > 120 then TM.editing = false end -- never stuck paused
@@ -2281,7 +2291,7 @@ function TM.tick()
                 local before = g.before
                 task.spawn(function() pcall(TM.finishedOne, g, before) end)
             end
-        elseif g.ends - t > CFG.GlazeLead * 3 + 60 or t > g.ends + 90 then
+        elseif g.ends - t > TM.lead() * 3 + 60 or t > g.ends + 90 then
             -- it is not finishing after all (or its countdown stopped): let it go, look again in 2 min
             TM.glazeFor, TM.afterUntil = nil, now() + 1.5
             TM.later[g.id or "?"] = now() + 120
@@ -2292,7 +2302,7 @@ function TM.tick()
         local r = TM.speedRatio(CFG.TeamGlaze)
         for _, w in ipairs(TM.list) do
             -- the lead is in glaze-team time: a wax with 30 s left on fast pets has ~50 s once they come off
-            if w.sure and (w.ends - t) * r[w.long and 2 or 1] <= CFG.GlazeLead and now() >= (TM.later[w.id or "?"] or 0)
+            if w.sure and (w.ends - t) * r[w.long and 2 or 1] <= TM.lead() and now() >= (TM.later[w.id or "?"] or 0)
                 and not TM.done[w.id or "?"] then
                 TM.glazeFor = w
                 task.spawn(function() w.before = TM.glazeCount() end)
@@ -2344,6 +2354,13 @@ end
 function TM.aboutToPlace() -- a ticked butter in hand and somewhere to put it: put the wax team on already
     if not S.running then return false end
     local held = carriedName()
+    -- (Dec 24) a butter about to be bought (it is on the pad, Buy is on, rolling has stopped for it): the wax team
+    -- goes on during the buy, not after it - measured ~0.7 s of each ~6 s a best butter stops the rolling.
+    -- Off: getgenv().SAB_EARLYWAX = false.
+    if not held and S.matchSince and genv.SAB_EARLYWAX ~= false then
+        local pi = padInfo()
+        held = pi and pi.name or nil
+    end
     if not (held and isTarget(held)) then return false end
     -- held to be given away (NoWax) or held for the main (a Limited off it): nothing is placed here
     if (CFG.NoWax and not IX.isLimited(held) and not (type(CFG.WaxOk) == "table" and CFG.WaxOk[key(held)])) or (IX.isLimited(held) and not IX.limitedHere()) then return false end
@@ -4656,7 +4673,9 @@ local function runAction(label, fn, ...)
     if S.busy then return end
     S.busy, S.busyText = true, label
     if PF.hold and fn ~= HX.step then pcall(PF.unpin) end -- up to the surface first: jobs need you there
+    local my = S.gen
     local ok, e = pcall(fn, ...)
+    if S.gen ~= my then return end -- (this job hung and the loop was started again without it)
     S.busy, S.busyText = false, ""
     if not ok and e ~= KILLED then note("ERR " .. tostring(e)) end
 end
@@ -6565,15 +6584,35 @@ task.spawn(function() -- start by myself, once the character and the plot exist
     end
     if S.alive and not S.running then note("gave up waiting to start - tap START") end
 end)
-task.spawn(function() -- the farm loop
-    S.plot = findPlot()
-    S.lastCollect = now()
-    while S.alive do
+-- (Dec 24) a server call that never answers inside a job (a help, a discard) held this loop for good with
+-- S.busy on: S.running stays true, so nothing noticed. A loop silent for 4 min is replaced; the stuck one
+-- ends by itself if it ever wakes. Off: getgenv().SAB_LOOPDOG = false.
+function S.farmLoop()
+    S.gen = (S.gen or 0) + 1
+    local my = S.gen
+    while S.alive and S.gen == my do
+        S.loopAt = now()
         if S.running then
             local ok, e = pcall(step)
             if not ok and e ~= KILLED then note("LOOP ERR " .. tostring(e)) end
         end
         task.wait(0.1)
+    end
+end
+task.spawn(function() -- the farm loop
+    S.plot = findPlot()
+    S.lastCollect = now()
+    S.farmLoop()
+end)
+task.spawn(function()
+    while S.alive do
+        task.wait(10)
+        if S.alive and S.loopAt and now() - S.loopAt > 240 and genv.SAB_LOOPDOG ~= false then
+            S.hangs = (S.hangs or 0) + 1
+            note(("the farm loop hung in \"%s\" for 4 min - started again"):format(S.busyText ~= "" and S.busyText or "a step"))
+            S.busy, S.busyText = false, ""
+            task.spawn(S.farmLoop)
+        end
     end
 end)
 toast("ready - the window is at the top left")

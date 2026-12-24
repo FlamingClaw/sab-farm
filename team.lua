@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 98 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 99 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -2875,7 +2875,8 @@ function T.adventTick()
   local today = math.min(tonumber(st.today) or 0, 25)
   local did = 0
   for i = 1, today do
-    if not opened[i] and not T.adv.refused[i] then
+    -- (v99: a door closes with its day; only the first five can still be opened later)
+    if not opened[i] and not T.adv.refused[i] and (i == today or i <= 5) then
       local ok, res = pcall(function() return r:InvokeServer("open", i) end)
       if ok and type(res) == "table" and res.ok then
         did = did + 1
@@ -4652,8 +4653,17 @@ end
 -- Saved boosts (Update 11: "Save your boosts and use them later!"; BoostBag, attribute SavedBoosts =
 -- "potion:15:2=1,luck:60=1"; UseBoost id, count you have). Potions, Lucky Pulls and Speedy Wax from the daily
 -- reward and the pass land there and nothing used them. One at a time, free ones only:
---  - a cash potion while sitting at the campfire event (it multiplies the fire's +250-300% too)
---  - Lucky Pulls while rolling, away from the fire;  Speedy Wax / Golden Glaze with 8+ waxes on
+-- (v99, the user Dec 24 06:55: "figure out what to do in the farm when it prompts us that we got a boost and
+-- whether to store or use it") The card "you won a boost" (BoostCardGui, remote BoostWon): the boost is in the
+-- bag before the card opens; "Store" only closes the card and opens the Inventory, "Use" calls UseBoost. While
+-- it is up the game's alerts are hidden and the next pop-up waits. So the card is closed at once (its own exit
+-- button = stored) and each boost is used when it is worth the most:
+--  - cash potion (2x): kept until the stack is 80% the best butter - every new butter is worth 50 old ones, so
+--    the same minutes pay several times more then - and only while sitting at the campfire event, the shortest
+--    first (2x on top of the fire's +250-300%: 10 min there are worth ~34 min anywhere else)
+--  - Lucky Pulls: while rolling and the stack still misses best butters
+--  - Speedy Wax (+20%) / Golden Glaze (+5%): with 12+ waxes on
+--  - the bag holds 30: from 24 on, the kind there is most of goes at the next chance, wherever that is
 -- Off: SAB_TEAM_BOOSTS = false.
 T.bst = { at = 0, wait = {}, used = 0 }
 function T.savedBoosts()
@@ -4662,22 +4672,53 @@ function T.savedBoosts()
   return o
 end
 function T.savedCount() local n = 0 for _, b in ipairs(T.savedBoosts()) do n = n + b.n end return n end
+T.BOOST_FULL = 24
 function T.boostPick(now)
   local SAB = G.SAB
   local seat = T.campFirst and SAB and SAB.CF and SAB.CF.seat and SAB.CF.seat() and true or false
   local waxing = tonumber(LP:GetAttribute("WaxingCount")) or 0
+  local F = T.fill or {}
+  local share = (tonumber(F.best) or 0) / math.max(1, tonumber(F.cap) or 150)
+  local full = T.savedCount() >= T.BOOST_FULL
   local ends = { potion = "DailyBoostEndsAt", luck = "GuildPerkLuck", wax = "GuildPerkWax", glaze = "GuildPerkGlaze" }
-  for _, b in ipairs(T.savedBoosts()) do
+  local list = T.savedBoosts()
+  table.sort(list, function(a, b) -- (the shortest first)
+    local x, y = tonumber(a.id:match(":(%d+)")) or 0, tonumber(b.id:match(":(%d+)")) or 0
+    if x ~= y then return x < y end return a.id < b.id
+  end)
+  for _, b in ipairs(list) do
     local go = false
-    if b.kind == "potion" then go = seat or T.savedCount() >= 22 -- (the bag holds 30: with it nearly full, not only at the fire)
-    elseif b.kind == "luck" then go = not T.campFirst and SAB ~= nil and SAB.S.running == true
-    elseif b.kind == "wax" or b.kind == "glaze" then go = waxing >= 8 end
+    if b.kind == "potion" then go = (seat and share >= 0.8) or full
+    elseif b.kind == "luck" then go = full or (not T.campFirst and share < 0.95 and SAB ~= nil and SAB.S.running == true)
+    elseif b.kind == "wax" or b.kind == "glaze" then go = full or waxing >= 12 end
     if go and ends[b.kind] and (tonumber(LP:GetAttribute(ends[b.kind])) or 0) <= now and os.clock() >= (T.bst.wait[b.kind] or 0) then return b end
   end
+end
+-- the card closed by its own exit button (the game's close(): next pop-up, alerts back on)
+function T.boostCard()
+  local pg = LP:FindFirstChild("PlayerGui")
+  local mg = pg and pg:FindFirstChild("MainGui")
+  local g = mg and mg:FindFirstChild("BoostCardGui")
+  if not g then return false end
+  if not T.bst.hooked then
+    T.bst.hooked = true
+    pcall(function()
+      T.conns[#T.conns + 1] = g:GetPropertyChangedSignal("Visible"):Connect(function()
+        if g.Visible and T.alive and G.SAB_TEAM == T then task.delay(1, T.boostCard) end
+      end)
+    end)
+  end
+  if not g.Visible or not T.alive or G.SAB_TEAM_BOOSTS == false then return false end
+  local ex = g:FindFirstChild("Dialog") and g.Dialog:FindFirstChild("ExitButton")
+  if ex and type(firesignal) == "function" then pcall(firesignal, ex.Activated) end
+  T.bst.cards = (T.bst.cards or 0) + 1
+  if T.bst.cards <= 3 or T.bst.cards % 25 == 0 then note(("TEAM BOOST: a won boost is in the bag, card closed (%d) - %s"):format(T.bst.cards, tostring(LP:GetAttribute("SavedBoosts")))) end
+  return true
 end
 function T.boostTick()
   if G.SAB_TEAM_BOOSTS == false or os.clock() < T.bst.at then return false end
   T.bst.at = os.clock() + 10
+  pcall(T.boostCard)
   local b = T.boostPick(workspace:GetServerTimeNow())
   if not b then return false end
   T.bst.wait[b.kind] = os.clock() + 60

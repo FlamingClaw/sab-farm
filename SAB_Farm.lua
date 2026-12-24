@@ -1,12 +1,12 @@
-local cm="v41"local pB=game:GetService("Players")local K=pB.LocalPlayer or pB.PlayerAdded:Wait()local function jI(y_)
+local cm="v42"local pB=game:GetService("Players")local K=pB.LocalPlayer or pB.PlayerAdded:Wait()local function jI(y_)
 pcall(function()game:GetService("StarterGui"):SetCore("SendNotification",{Title="CHURN "..cm,Text=y_,Duration=6})
 end)end jI("script started")local function za()local ag=game:GetService("ReplicatedStorage")local ak=game:GetService("Workspace")
-local pC=game:GetService("UserInputService")local aF=(type(getgenv)=="function"and getgenv())or _G if type(aF.SAB_KILL)=="function"then pcall(aF.SAB_KILL)end
+local pC=game:GetService("UserInputService")local aB=(type(getgenv)=="function"and getgenv())or _G if type(aB.SAB_KILL)=="function"then pcall(aB.SAB_KILL)end
 local z=(type(tick)=="function")and tick or os.clock local jJ=(function()local zb,zc=pcall(function()return game:GetService("VirtualUser")end)return zb and zc or nil end)()
 local e={Targets={applepie=true},Collect=true,Every=60,SellJunk=true,NoWax=false,WaxOk=nil,MainAccount="o_oFlame3",
 Crates=true,CrateTicks={},Rejoin=true,AutoStart=true,AutoRoll=false,ARrules="",ARstop="",Confirm=0.35,BuyGap=1.2,PlaceTries=3,PadDwell=0.7,
 PetBuy=false,PetWish=false,Pets={},AutoFuse=false,AutoBuild=false,Teams=false,TeamNormal="",TeamFull="",TeamGlaze="",TeamWax="",GlazeLead=45,
-DreamAllHuge=true,HugeFirst=true,Lite=false,HideHud=false,NoRender=false,FpsCap=0,RenderBlack=true,NcHook=aF.SAB_NCHOOK==true,
+DreamAllHuge=true,HugeFirst=true,Lite=false,HideHud=false,NoRender=false,FpsCap=0,RenderBlack=true,NcHook=aB.SAB_NCHOOK==true,
 FarmSpeed=0.1,Calm=false,HideBases=false,HideMine=false,MemLimit=1250,Help=false,HelpGuild=false,GuildXpBuy=false,
 Campfire=true,Ghost=false,GhostHelps=false,Quests=true,AutoIndex=false,Best=0,BestCrate=false,Shower=true,SnapGlaze=true,
 }local c={alive=true,running=false,busy=false,busyText="",holding=false,bought=0,placed=0,collected=0,sold=0,rolls=0,gifts=0,
@@ -128,15 +128,15 @@ if e.ARrules~=""then ac[#ac+1]="S|rules|"..e.ARrules ac[#ac+1]="S|stop|"..e.ARst
 if c.togPos then ac[#ac+1]=("G|%d|%d"):format(c.togPos[1],c.togPos[2])end for KD,kn in ipairs({{"T",e.Targets},{"K",e.CrateTicks}})do
 local gQ={}for Ay,Az in pairs(kn[2])do if Az then gQ[#gQ+1]=Ay end end table.sort(gQ)ac[#ac+1]=kn[1].."|-"for KE,AA in ipairs(gQ)do ac[#ac+1]=kn[1].."|"..AA end
 end return table.concat(ac,"\n")end local function AB(ko)if type(ko)~="string"or ko==""then return false end local qL,qM,qN,qO,en={},false,{},false,nil
-for AC in ko:gmatch("[^\n]+")do local aK,ai,aB=AC:match("^(%a)|([^|]*)|?(.*)$")if aK=="N"and ai=="Every"then local kp=tonumber(aB)
-if kp and kp>=1 then e.Every=math.floor(kp)end elseif aK=="N"and(ai=="FpsCap"or ai=="MemLimit")then local kq=tonumber(aB)
-if kq and kq>=0 then e[ai]=math.floor(kq)end elseif aK=="N"and ai=="Best"then local gR=tonumber(aB)if gR and gR>=0 and gR<=4 then e.Best=math.floor(gR)end
-elseif aK=="N"and ai=="GlazeLead"then local gS=tonumber(aB)if gS and gS>=5 and gS<=600 then e.GlazeLead=math.floor(gS)end
-elseif aK=="S"and(ai=="TeamNormal"or ai=="TeamFull"or ai=="TeamGlaze"or ai=="TeamWax")then e[ai]=aB elseif aK=="P"and ai~=""then
-if not en then en={}end if ai~="-"and aB~=""then en[ai]={b=aB:find("b",1,true)and true or nil,g=aB:find("g",1,true)and true or nil,
-w=aB:find("w",1,true)and true or nil,f=aB:find("k",1,true)and-1 or nil}end elseif aK=="B"then if e[ai]~=nil then e[ai]=(aB=="1")end
-elseif aK=="S"and ai=="rules"then e.ARrules=aB elseif aK=="S"and ai=="stop"then e.ARstop=aB elseif aK=="W"then
-c.winPos={tonumber(ai)or 10,tonumber(aB)or 44}elseif aK=="G"then c.togPos={tonumber(ai)or 10,tonumber(aB)or 300}
+for AC in ko:gmatch("[^\n]+")do local aK,ai,aC=AC:match("^(%a)|([^|]*)|?(.*)$")if aK=="N"and ai=="Every"then local kp=tonumber(aC)
+if kp and kp>=1 then e.Every=math.floor(kp)end elseif aK=="N"and(ai=="FpsCap"or ai=="MemLimit")then local kq=tonumber(aC)
+if kq and kq>=0 then e[ai]=math.floor(kq)end elseif aK=="N"and ai=="Best"then local gR=tonumber(aC)if gR and gR>=0 and gR<=4 then e.Best=math.floor(gR)end
+elseif aK=="N"and ai=="GlazeLead"then local gS=tonumber(aC)if gS and gS>=5 and gS<=600 then e.GlazeLead=math.floor(gS)end
+elseif aK=="S"and(ai=="TeamNormal"or ai=="TeamFull"or ai=="TeamGlaze"or ai=="TeamWax")then e[ai]=aC elseif aK=="P"and ai~=""then
+if not en then en={}end if ai~="-"and aC~=""then en[ai]={b=aC:find("b",1,true)and true or nil,g=aC:find("g",1,true)and true or nil,
+w=aC:find("w",1,true)and true or nil,f=aC:find("k",1,true)and-1 or nil}end elseif aK=="B"then if e[ai]~=nil then e[ai]=(aC=="1")end
+elseif aK=="S"and ai=="rules"then e.ARrules=aC elseif aK=="S"and ai=="stop"then e.ARstop=aC elseif aK=="W"then
+c.winPos={tonumber(ai)or 10,tonumber(aC)or 44}elseif aK=="G"then c.togPos={tonumber(ai)or 10,tonumber(aC)or 300}
 elseif aK=="T"and ai~=""then if ai~="-"then qL[ai]=true end qM=true elseif aK=="K"and ai~=""then if ai~="-"then qN[ai]=true end
 qO=true end end if qM then e.Targets=qL end if qO then e.CrateTicks=qN end if en then e.Pets=en end return true
 end local function eo(dg)if not qB()then return false,"this executor cannot write files"end dg=(dg or"default"):gsub("[^%w_%- ]",""):gsub("^%s+",""):gsub("%s+$","")
@@ -270,8 +270,9 @@ D(("WAXED %s #%d at %s via %s"):format(am(T(ex)),c.placed,bO.Parent.Parent.Name,
 return true end end end ah(0.25)end c.placeFails=c.placeFails+1 if ad()==nil then c.holding=false end D("PLACE FAILED ("..c.placeFails..")")
 if c.placeFails>=2 then c.capHit,c.running,c.capAt=true,false,z()c.capMsg=("STOPPED: waxing %s failed twice with free stations (plate full at 100?)"):format(
 tostring(ad()))D(c.capMsg)end return false end function A.place()local Bp=z()while c.alive and A.editing and z()-Bp<25 do ah(0.2)end
-if e.Teams and e.TeamWax~=""then A.placing=true local Bq=z()local Br=A.current(nil,e.TeamWax)==e.TeamWax while c.alive and A.current(nil,e.TeamWax)~=e.TeamWax and z()-Bq<5 do ah(0.1)end
-if A.current(nil,e.TeamWax)==e.TeamWax then if not(Br and aF.SAB_EARLYWAX~=false)then ah(0.3)end else D("wax team did not come on in time - placing anyway")
+if e.Teams and A.placeTeam()~=""then A.placing=true local Bq=z()local Br=A.current(nil,A.placeTeam())==A.placeTeam()
+while c.alive and A.current(nil,A.placeTeam())~=A.placeTeam()and z()-Bq<5 do ah(0.1)end if A.current(nil,A.placeTeam())==A.placeTeam()then
+if not(Br and aB.SAB_EARLYWAX~=false)then ah(0.3)end else D("wax team did not come on in time - placing anyway")
 end end local Bs,rq=pcall(rn)A.placing=false if not Bs then error(rq,0)end return rq end local function rr(rs)
 return type(rs)=="string"and rs:lower():find("crate",1,true)~=nil end local Bt={SABFarmGui=1,SABToggle=1,SABError=1}
 local function kK(Bu)local bP=Bu while bP do if Bt[bP.Name]then return false end if bP:IsA("ScreenGui")then local Bv,Bw=pcall(function()return bP.Enabled end)
@@ -389,17 +390,17 @@ on=K:GetAttribute("AutoRollOn"),main=K:GetAttribute("AutoRoll")}end E.cache={}fu
 for Cd,sp in pairs({rules="AutoRollRules",stop="AutoRollStop",on="AutoRollOn",main="AutoRoll"})do W(K:GetAttributeChangedSignal(sp):Connect(function()E.cache[Cd]=K:GetAttribute(sp)end))
 end end function E.isOn()return K:GetAttribute("AutoRollOn")==true end function E.saw(Ce,...)local hl=E.cache
 local Cf={m=Ce,n=select("#",...),args={...},before={rules=hl.rules,stop=hl.stop,on=hl.on,main=hl.main}}task.delay(1.5,function()
-if c.alive then pcall(E.learnOne,Cf)end end)end function E.learnOne(eM)local aC,eN=E.snap(),eM.before local hm=(aC.rules~=eN.rules)or(aC.stop~=eN.stop)
-local sq=(aC.on~=eN.on)or(aC.main~=eN.main)if not hm and not sq then return end local sr={}for ss=1,eM.n do local aS=eM.args[ss]
-local cC=type(aS)if cC=="string"and aS~=""and aS==aC.rules then aS={__slot="rules"}elseif cC=="string"and aS~=""and hm and aS==aC.stop and aC.stop~=eN.stop then aS={__slot="stop"}
+if c.alive then pcall(E.learnOne,Cf)end end)end function E.learnOne(eM)local aD,eN=E.snap(),eM.before local hm=(aD.rules~=eN.rules)or(aD.stop~=eN.stop)
+local sq=(aD.on~=eN.on)or(aD.main~=eN.main)if not hm and not sq then return end local sr={}for ss=1,eM.n do local aS=eM.args[ss]
+local cC=type(aS)if cC=="string"and aS~=""and aS==aD.rules then aS={__slot="rules"}elseif cC=="string"and aS~=""and hm and aS==aD.stop and aD.stop~=eN.stop then aS={__slot="stop"}
 elseif cC=="table"then local su={}for Cg,dn in pairs(aS)do if type(dn)=="table"or(type(dn)=="userdata")then E.msg="Auto Roll sends something I cannot repeat"return
-end su[Cg]=(type(dn)=="string"and dn~=""and dn==aC.rules)and{__slot="rules"}or dn end aS=su elseif cC~="string"and cC~="number"and cC~="boolean"and cC~="nil"then
+end su[Cg]=(type(dn)=="string"and dn~=""and dn==aD.rules)and{__slot="rules"}or dn end aS=su elseif cC~="string"and cC~="number"and cC~="boolean"and cC~="nil"then
 if aS==K then aS={__slot="player"}else E.msg="Auto Roll sends something I cannot repeat"return end end sr[ss]=aS
 end local dp={m=eM.m,n=eM.n,args=sr}if hm then local le=false for Ch=1,dp.n do local eO=dp.args[Ch]if type(eO)=="table"and eO.__slot=="rules"then le=true end
 if type(eO)=="table"and not eO.__slot then for K5,sv in pairs(eO)do if type(sv)=="table"and sv.__slot=="rules"then le=true end end
 end end if le then E.rec.rules={dp}else table.insert(E.rec.rules,dp)if#E.rec.rules>60 then table.remove(E.rec.rules,1)end
-end end if sq then if aC.on==true then E.rec.on=dp else E.rec.off=dp end e.AutoRoll=(aC.on==true)end if aC.rules and aC.rules~=""then e.ARrules,e.ARstop=aC.rules,aC.stop or""end
-al.dirty=true E.msg=""D(("learned an Auto Roll %s message"):format(hm and"choices"or(aC.on and"on"or"off")))end
+end end if sq then if aD.on==true then E.rec.on=dp else E.rec.off=dp end e.AutoRoll=(aD.on==true)end if aD.rules and aD.rules~=""then e.ARrules,e.ARstop=aD.rules,aD.stop or""end
+al.dirty=true E.msg=""D(("learned an Auto Roll %s message"):format(hm and"choices"or(aD.on and"on"or"off")))end
 function E.resolve(dq)if type(dq)~="table"then return dq end if dq.__slot=="rules"then return e.ARrules~=""and e.ARrules or K:GetAttribute("AutoRollRules")end
 if dq.__slot=="stop"then return e.ARstop~=""and e.ARstop or K:GetAttribute("AutoRollStop")end if dq.__slot=="player"then return K end
 local sx={}for Ci,Cj in pairs(dq)do sx[Ci]=E.resolve(Cj)end return sx end function E.replay(sy,Ck)local sz=table.unpack or unpack
@@ -494,7 +495,8 @@ end return lD,lE,#(eX.state.entries or{}),eX.state.capacity end function A.finis
 task.wait(2)local lF,CW,tv,CX=A.glazeCount()if lF and tu and lF>tu then A.glazed=A.glazed+1 local lG={}for CY,CZ in pairs(CW)do lG[#lG+1]=CY.." "..CZ end
 D(("GLAZED! %s on station %s finished glazed (%s glazed now: %s)"):format(am(T(hD.name)),hD.st.Name,lF,table.concat(lG,", ")))
 else D(("wax done on station %s: %s, no glaze%s"):format(hD.st.Name,am(T(hD.name)),tv and(" (stack "..tv.."/"..tostring(CX)..")")or""))
-end end function A.lead()local tw=aF.SAB_GLAZELEAD if tw==false then return e.GlazeLead end return math.min(e.GlazeLead,tonumber(tw)or 20)
+end end function A.placeTeam()if aB.SAB_GLAZEPLACE==true and e.TeamGlaze~=""then return e.TeamGlaze end return e.TeamWax
+end function A.lead()local tw=aB.SAB_GLAZELEAD if tw==false then return e.GlazeLead end return math.min(e.GlazeLead,tonumber(tw)or 20)
 end function A.tick()A.list=A.waxes()if A.editing and z()-(A.editingSince or z())>120 then A.editing=false end
 if A.editing then A.msg="rebuilding teams..."return end if not e.Teams then A.want,A.msg="","auto teams is off"return end
 local cG=o.srv()local aM=A.glazeFor if aM then local eY=aM.st local tx=eY.Parent and eY:GetAttribute("HasSquishy")and eY:GetAttribute("PourId")==aM.id
@@ -504,17 +506,17 @@ task.spawn(function()pcall(A.finishedOne,aM,C0)end)end elseif aM.ends-cG>A.lead(
 A.later[aM.id or"?"]=z()+120 D(("station %s is not finishing yet (%s left) - glaze team off again"):format(eY.Name,A.clock(aM.ends-cG)))
 end end if e.TeamGlaze~=""and not A.glazeFor then local C1=A.speedRatio(e.TeamGlaze)for Ll,cH in ipairs(A.list)do
 if cH.sure and(cH.ends-cG)*C1[cH.long and 2 or 1]<=A.lead()and z()>=(A.later[cH.id or"?"]or 0)and not A.done[cH.id or"?"]then
-A.glazeFor=cH task.spawn(function()cH.before=A.glazeCount()end)break end end end local aD,eZ="",""local dt=e.SnapGlaze~=false and q.snapAt and(q.snapAt-cG)
-if dt and dt<-8 then q.snapAt,dt=nil,nil end if e.TeamGlaze~=""and dt and dt<=20 then aD,eZ=e.TeamGlaze,(" - the admin snap finishes every wax in %ds"):format(math.max(0,math.floor(dt)))
-elseif e.TeamGlaze~=""and(A.glazeFor or z()<(A.afterUntil or 0))then aD,eZ=e.TeamGlaze,A.glazeFor and(" - station "..A.glazeFor.st.Name.." finishes soon")or""
-elseif e.TeamWax~=""and(A.placing or A.aboutToPlace())then aD,eZ=e.TeamWax," - placing a butter"elseif e.TeamFull~=""and A.allBusy()then
-aD,eZ=e.TeamFull," - every station is busy"else aD=e.TeamNormal end A.want=aD local e0=A.current(nil,aD~=""and aD or nil)
-A.cur=e0 if aD~=""and e0~=aD and z()>=(A.nextTry or 0)then A.nextTry=z()+1.1 if A.equip(aD)then D("team: "..aD..eZ)
-else A.nextTry=z()+3 end end local lH=A.list[1]A.msg=("on: %s%s | next wax done %s"):format(e0~=""and e0 or"(not a saved team)",(aD~=""and aD~=e0)and(" -> "..aD)or"",
+A.glazeFor=cH task.spawn(function()cH.before=A.glazeCount()end)break end end end local aE,eZ="",""local dt=e.SnapGlaze~=false and q.snapAt and(q.snapAt-cG)
+if dt and dt<-8 then q.snapAt,dt=nil,nil end if e.TeamGlaze~=""and dt and dt<=20 then aE,eZ=e.TeamGlaze,(" - the admin snap finishes every wax in %ds"):format(math.max(0,math.floor(dt)))
+elseif e.TeamGlaze~=""and(A.glazeFor or z()<(A.afterUntil or 0))then aE,eZ=e.TeamGlaze,A.glazeFor and(" - station "..A.glazeFor.st.Name.." finishes soon")or""
+elseif A.placeTeam()~=""and(A.placing or A.aboutToPlace())then aE,eZ=A.placeTeam()," - placing a butter"elseif e.TeamFull~=""and A.allBusy()then
+aE,eZ=e.TeamFull," - every station is busy"else aE=e.TeamNormal end A.want=aE local e0=A.current(nil,aE~=""and aE or nil)
+A.cur=e0 if aE~=""and e0~=aE and z()>=(A.nextTry or 0)then A.nextTry=z()+1.1 if A.equip(aE)then D("team: "..aE..eZ)
+else A.nextTry=z()+3 end end local lH=A.list[1]A.msg=("on: %s%s | next wax done %s"):format(e0~=""and e0 or"(not a saved team)",(aE~=""and aE~=e0)and(" -> "..aE)or"",
 lH and("in "..A.clock(lH.ends-cG).." (st "..lH.st.Name..")")or"- none running")end function A.clock(bX)bX=math.max(0,math.floor(bX))
 if bX>=3600 then return("%d:%02d:%02d"):format(math.floor(bX/3600),math.floor((bX%3600)/60),bX%60)end return("%d:%02d"):format(math.floor(bX/60),bX%60)
 end function A.allBusy()local C2,C3=gp()return C3>0 and C2==0 end function A.aboutToPlace()if not c.running then return false end
-local cI=ad()if not cI and c.matchSince and aF.SAB_EARLYWAX~=false then local tz=bK()cI=tz and tz.name or nil
+local cI=ad()if not cI and c.matchSince and aB.SAB_EARLYWAX~=false then local tz=bK()cI=tz and tz.name or nil
 end if not(cI and aR(cI))then return false end if(e.NoWax and not q.isLimited(cI)and not(type(e.WaxOk)=="table"and e.WaxOk[T(cI)]))or(q.isLimited(cI)and not q.limitedHere())then return false end
 local C4=gp()return C4>0 end function A.mult(tA,C5,tB)return{(1+tA)*(1+tB),(1+tA+C5)*(1+tB)}end function A.speedNow()
 local function lI(C6)return tonumber(K:GetAttribute(C6))or 0 end return A.mult(lI("PetWaxSpeed"),lI("PetLongWax"),lI("PetSocialWax"))
@@ -556,15 +558,15 @@ if hH=="glaze"then return y.glazeGain(bw("glaze"),bw("glazeUp"))+0.001*e5 end if
 return e5 end function y.kinds(Dv)local tR,l0={},{}for Lr,e6 in ipairs(Dv)do local tS=e6 .name.."|"..(e6 .variant or"")
 local bY=tR[tS]if not bY then bY={name=e6 .name,variant=e6 .variant or"",n=0,ids={}}tR[tS]=bY l0[#l0+1]=bY end
 bY.n=bY.n+1 bY.ids[#bY.ids+1]=e6 .id end return l0 end y.SIZE={[""]=0,Big=1,Huge=2}function y.sizeSum(Dw)local l1=0 for Ls,Dx in ipairs(Dw)do l1=l1+(y.SIZE[Dx.variant or""]or 0)end return l1 end
-function y.bestKinds(tT,bx,Dy,tU,l2)local aE,bZ={},{}local Dz=not l2 and e.HugeFirst~=false local function l3(DA)
+function y.bestKinds(tT,bx,Dy,tU,l2)local aF,bZ={},{}local Dz=not l2 and e.HugeFirst~=false local function l3(DA)
 local tV,e7={},{}for DB,l4 in ipairs(DA)do tV[DB]=bx[l4]e7[l4]=(e7[l4]or 0)+1 end local cN=y.score(tT,tV)if tU then for DC,DD in pairs(e7)do cN=cN+1e-7*math.min(DD,tU[DC]or 0)end end
 if Dz then for DE,DF in pairs(e7)do cN=cN+3e-7*DF*(y.SIZE[bx[DE].variant]or 0)end end if l2 then for DG,DH in pairs(e7)do cN=cN-1e-8*DH*l2[bx[DG].variant]end end
-return cN end for Lt=1,Dy do local e8,l5 for hL=1,#bx do if(bZ[hL]or 0)<bx[hL].n then aE[#aE+1]=hL local tW=l3(aE)
-aE[#aE]=nil if not l5 or tW>l5+1e-12 then e8,l5=hL,tW end end end if not e8 then break end bZ[e8]=(bZ[e8]or 0)+1
-aE[#aE+1]=e8 if#bx>40 then task.wait()end end for Lu=1,6 do task.wait()local tX,tY=false,l3(aE)for l6=1,#aE do
-for dw=1,#bx do local hM=aE[l6]if dw~=hM and(bZ[dw]or 0)<bx[dw].n then aE[l6]=dw local tZ=l3(aE)if tZ>tY+1e-9 then bZ[hM],bZ[dw],tY,tX=bZ[hM]-1,(bZ[dw]or 0)+1,tZ,true
-else aE[l6]=hM end end end end if not tX then break end end local t0={}for DI,DJ in ipairs(aE)do t0[DI]=bx[DJ]end
-return aE,y.score(tT,t0)end function y.best(DK,DL,DM,hN)hN=hN or{}local l7=y.kinds(DL)local l8={}for t1,DN in ipairs(l7)do for Lv,DO in ipairs(DN.ids)do if hN[tostring(DO)]then l8[t1]=(l8[t1]or 0)+1 end end end
+return cN end for Lt=1,Dy do local e8,l5 for hL=1,#bx do if(bZ[hL]or 0)<bx[hL].n then aF[#aF+1]=hL local tW=l3(aF)
+aF[#aF]=nil if not l5 or tW>l5+1e-12 then e8,l5=hL,tW end end end if not e8 then break end bZ[e8]=(bZ[e8]or 0)+1
+aF[#aF+1]=e8 if#bx>40 then task.wait()end end for Lu=1,6 do task.wait()local tX,tY=false,l3(aF)for l6=1,#aF do
+for dw=1,#bx do local hM=aF[l6]if dw~=hM and(bZ[dw]or 0)<bx[dw].n then aF[l6]=dw local tZ=l3(aF)if tZ>tY+1e-9 then bZ[hM],bZ[dw],tY,tX=bZ[hM]-1,(bZ[dw]or 0)+1,tZ,true
+else aF[l6]=hM end end end end if not tX then break end end local t0={}for DI,DJ in ipairs(aF)do t0[DI]=bx[DJ]end
+return aF,y.score(tT,t0)end function y.best(DK,DL,DM,hN)hN=hN or{}local l7=y.kinds(DL)local l8={}for t1,DN in ipairs(l7)do for Lv,DO in ipairs(DN.ids)do if hN[tostring(DO)]then l8[t1]=(l8[t1]or 0)+1 end end end
 local DP,DQ=y.bestKinds(DK,l7,DM,l8)local l9,l_={},{}for Lw,DR in ipairs(DP)do local t2,e9=l7[DR],nil for Lx,ma in ipairs(t2 .ids)do if hN[tostring(ma)]and not l9[ma]then e9=ma break end end
 if not e9 then for Ly,t3 in ipairs(t2 .ids)do if not l9[t3]then e9=t3 break end end end l9[e9]=true l_[#l_+1]=tostring(e9)
 end return l_,DQ end function y.dream()local t4=o.info()if not(t4 and type(t4 .Pets)=="table")then return nil end
@@ -1413,9 +1415,9 @@ if bm then for Ns,Jv in ipairs(a.tabKeys)do a[Jv].Visible=false end a.strip.Posi
 else a.strip.Position,a.strip.Size=UDim2 .new(0,V.rail+8,0,V.head+6),UDim2 .new(1,-(V.rail+16),0,V.status)aY(xZ)
 end a.root.Size=UDim2 .new(0,V.w,0,bm and(V.head+V.status+12)or V.h)a.minB.Text=bm and"+"or"-"end)local function jA()
 if not c.alive then return end c.alive,c.running=false,false pcall(d.restoreAll)pcall(gs)for Nt,Jw in ipairs(jL)do pcall(function()Jw:Disconnect()end)end
-pcall(function()if type(aF.SAB_NC)=="table"and aF.SAB_NC.h==c.ncH then aF.SAB_NC.h=nil end end)if c.hidPurchaseApp then pcall(function()c.hidPurchaseApp.Enabled=true end)end
-pcall(function()op:Destroy()end)pcall(function()xJ:Destroy()end)if aF.SAB_KILL==jA then aF.SAB_KILL=nil end end
-aF.SAB_KILL=jA O(a.killB,jA)O(a.xB,jA)xf(a.title,a.root,function()b_(a.root)c.winPos=iU(a.root)or c.winPos end)
+pcall(function()if type(aB.SAB_NC)=="table"and aB.SAB_NC.h==c.ncH then aB.SAB_NC.h=nil end end)if c.hidPurchaseApp then pcall(function()c.hidPurchaseApp.Enabled=true end)end
+pcall(function()op:Destroy()end)pcall(function()xJ:Destroy()end)if aB.SAB_KILL==jA then aB.SAB_KILL=nil end end
+aB.SAB_KILL=jA O(a.killB,jA)O(a.xB,jA)xf(a.title,a.root,function()b_(a.root)c.winPos=iU(a.root)or c.winPos end)
 local function yG()local ge,c7=c.reason,c.level if c.busy then ge,c7=c.busyText,"ok"elseif not c.running then
 local Nu,yH,Jx=wi()if c.capHit then ge,c7=yH,"bad"else ge,c7="[stopped] "..yH,(Jx=="bad")and"bad"or"idle"end c.reason,c.level=ge,c7
 end local d5=c.running and l.good or(c.capHit and l.bad or l.dim)if a.lit.dot~=d5 then a.lit.dot=d5 a.dot.BackgroundColor3,a.tgDot.BackgroundColor3,a.runL.TextColor3,a.pillEdge.Color=d5,d5,d5,d5
@@ -1440,7 +1442,7 @@ if a.passInfo then a.put(a.passInfo,d.passText())end end if a.team.Visible then 
 a.put(a.helpL,"help  "..((e.Help or e.HelpGuild)and F.msg or"off"))a.put(a.campL,"camp  "..(e.Campfire and H.msg or"off")..(d.ghostMode()>0 and(d.hold and" | ghost: hidden"or" | ghost: up")or""))
 a.put(a.questL,"quests  "..(e.Quests and(J.msg~=""and J.msg or"checking...")or"off"))a.put(a.ixL,q.msg)local yK=(E.rec.on and"on"or"")..(E.rec.off and((E.rec.on and"/"or"").."off")or"")
 a.put(a.arL,E.msg~=""and E.msg or("auto roll  %s | knows %s%s"):format(E.isOn()and"running"or"stopped",yK~=""and yK or"nothing yet",#E.rec.rules>0 and" + choices"or""))
-if a.lit.arL~=(E.msg~="")then a.lit.arL=(E.msg~="")a.arL.TextColor3=E.msg~=""and l.warn or l.dim end end end aF.SAB={S=c,CFG=e,EV=ab,U=a,sg=op,CAT=ae,LEARN=al,buildList=f9,
+if a.lit.arL~=(E.msg~="")then a.lit.arL=(E.msg~="")a.arL.TextColor3=E.msg~=""and l.warn or l.dim end end end aB.SAB={S=c,CFG=e,EV=ab,U=a,sg=op,CAT=ae,LEARN=al,buildList=f9,
 logAll=d8,evAll=d9,AR=E,CR=N,PF=d,PX=o,TM=A,CRATE=j,FU=y,HX=F,CF=H,QX=J,IX=q,SH=P,saveConfig=eo,loadConfig=kr,setAutoload=ks}
 D(cm.." loaded")if c.uiErrs>0 then D("UI: "..c.uiErrs.." properties skipped")end aY("farm")b_(a.root)b_(a.tgRoot)
 if iR then pcall(function()W(iR:GetPropertyChangedSignal("ViewportSize"):Connect(function()task.wait(0.2)b_(a.root)
@@ -1518,7 +1520,7 @@ if c.running then return end c.plot=c.plot or bI()if aq()and c.plot and q.any()t
 return end task.wait(1)end if c.alive and not c.running then D("gave up waiting to start - tap START")end end)
 function c.farmLoop()c.gen=(c.gen or 0)+1 local Ki=c.gen while c.alive and c.gen==Ki do c.loopAt=z()if c.running then
 local Kj,y7=pcall(G7)if not Kj and y7~=jK then D("LOOP ERR "..tostring(y7))end end task.wait(0.1)end end task.spawn(function()
-c.plot=bI()c.lastCollect=z()c.farmLoop()end)task.spawn(function()while c.alive do task.wait(10)if c.alive and c.loopAt and z()-c.loopAt>240 and aF.SAB_LOOPDOG~=false then
+c.plot=bI()c.lastCollect=z()c.farmLoop()end)task.spawn(function()while c.alive do task.wait(10)if c.alive and c.loopAt and z()-c.loopAt>240 and aB.SAB_LOOPDOG~=false then
 c.hangs=(c.hangs or 0)+1 D(("the farm loop hung in \"%s\" for 4 min - started again"):format(c.busyText~=""and c.busyText or"a step"))
 c.busy,c.busyText=false,""task.spawn(c.farmLoop)end end end)jI("ready - the window is at the top left")end local Kl,pA=xpcall(za,function(Kk)return tostring(Kk).."\n"..debug.traceback()end)
 if not Kl then pcall(function()warn("SAB "..cm.." ERROR: "..tostring(pA))end)jI("ERROR while starting - see the red box")

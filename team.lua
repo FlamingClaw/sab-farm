@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 101 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 102 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -3433,8 +3433,15 @@ function T.derbyScore(FU, list)
     return v
   end
   local money = (1 + cap("income")) * (1 + (soc.socialIncome or 0)) * (1 + math.min(s.cashGift or 0, lim("cashGiftPerMinute")) / 60)
-  local rolls = (1 + cap("luck") + (s.luckyPull or 0) + (soc.socialLuck or 0)) * (1 + cap("newFind"))
-  return math.log(1 + cap("rollSpeed")) + 0.5 * math.log(money) + 0.05 * math.log(rolls) + T.socialBonus(list)
+  -- (Dec 24, measured: a pull gave the best butter 1.4% of the time on the main - Eagle and luck pets - and
+  -- 0.3% on the alts, which wear neither. The Eagle multiplies the chance of the rarest butter of the top
+  -- rarity; every alt owns Huge ones. It now takes the place of one income pet: same roll speed, so the same
+  -- Derby points. A pull has 7 rolls before pets - LuckRange - so a luck pet adds less than it looks.)
+  -- Off: getgenv().SAB_TEAM_EAGLE = false.
+  local base, w = 7, 0.2
+  if G.SAB_TEAM_EAGLE == false then base, w = 1, 0.05 end
+  local rolls = (base + cap("luck") + (s.luckyPull or 0) + (soc.socialLuck or 0)) * (1 + cap("newFind"))
+  return math.log(1 + cap("rollSpeed")) + 0.5 * math.log(money) + w * math.log(rolls) + T.socialBonus(list)
 end
 T.ar = { at = 0, stopAt = 0, pausedSince = nil }
 local function freeAutoRoll()
@@ -4475,6 +4482,43 @@ function T.wrapTick()
   T.wrap.done = T.wrap.done + wrapped
   if wrapped > 0 then note(("TEAM WRAP: wrapped %d stored butters for Santa's sleigh: +%d Snowflakes (today %d/%d)"):format(wrapped, gotFlakes, today, cap)) end
   return done(("wrapped today %d/%d"):format(today, cap))
+end
+
+---------------------------------------------------------------- Golden Pulls on the main
+-- (Dec 24, measured: a Golden Pull - "x99 READY" - is used by a lever pull BY HAND only. The main's paid Auto
+-- Roll rolled 145 times past one that was ready; the alts' Derby pulls use theirs at once.) They are worth it:
+-- this morning's first pulls by hand on three accounts gave the best butter about every second time.
+-- With one ready, empty hands and a station free, CHURN's own quest pull (Auto Roll off, pull, Auto Roll on)
+-- is asked for that many pulls. Off: getgenv().SAB_TEAM_GOLD = false.
+T.gold = { at = 0, asked = 0 }
+if not T.pullWanted then -- (also in the fast Derby pulls)
+function T.pullWanted(pn)
+  if not pn then return false end
+  if isLimited(pn) or tostring(pn):lower():find("crate", 1, true) then return true end
+  local SAB, k = G.SAB, key(pn)
+  if SAB.CFG.Targets and SAB.CFG.Targets[k] then return true end
+  return (SAB.IX and SAB.IX.want and SAB.IX.want(k)) and true or false
+end
+end
+function T.goldTick()
+  if G.SAB_TEAM_GOLD == false or T.role ~= "main" or os.clock() < T.gold.at then return false end
+  T.gold.at = os.clock() + 15
+  local SAB = G.SAB
+  local QX = SAB and SAB.QX
+  if not (QX and SAB.CFG.Quests and SAB.S.running) or T.campFirst or T.tr.active then return false end
+  local n = tonumber(LP:GetAttribute("GoldenPulls")) or 0
+  local p = myPlot()
+  local lv = p and p:FindFirstChild("Lever")
+  if n < 1 or (lv and lv:GetAttribute("GoldenLocked")) or (QX.pullLeft or 0) > 0 then return false end
+  local held = LP:GetAttribute("SquishyEquipped")
+  local free = freeStations()
+  if (held and held ~= "") or free < 1 or T.pullWanted(padName()) then return false end
+  QX.pullLeft = math.min(n, free, 5)
+  QX.nextAt = 0
+  T.gold.at = os.clock() + 60
+  T.gold.asked = T.gold.asked + QX.pullLeft
+  note(("TEAM GOLD: %d Golden Pull(s) ready - pulling the lever by hand"):format(n))
+  return true
 end
 
 ---------------------------------------------------------------- Snowflakes (Gingerbread) shop
@@ -5695,6 +5739,7 @@ task.spawn(function()
       local okCa, errCa = pcall(T.callTick)
       if not okCa then note("TEAM CALLS error: " .. tostring(errCa)) end
       T.stepName = "T.snowTick"
+      pcall(T.goldTick)
       local okSn, errSn = pcall(T.snowTick)
       if not okSn then note("TEAM SNOWFLAKES error: " .. tostring(errSn)) end
       if not T.campFirst then

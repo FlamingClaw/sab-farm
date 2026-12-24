@@ -1,9 +1,9 @@
--- CHURN v41 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
+-- CHURN v42 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
 -- It buys ONLY the butters ticked in the BUTTERS tab (or what Auto Index / Best butter want), and it
 -- checks what is actually in your hands before waxing anything, so a butter someone gifts you is never
 -- placed. It never spends Robux: every Robux prompt is dropped while it runs. Limited butters are waxed
 -- only on CFG.MainAccount. With team.lua (loaded by altboot.lua) several accounts work as one team.
-local VERSION = "v41"
+local VERSION = "v42"
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local function toast(msg)
@@ -1164,12 +1164,12 @@ end
 function TM.place()
     local tw = now()
     while S.alive and TM.editing and now() - tw < 25 do nap(0.2) end -- a team rebuild in progress
-    if CFG.Teams and CFG.TeamWax ~= "" then
+    if CFG.Teams and TM.placeTeam() ~= "" then
         TM.placing = true
         local t0 = now()
-        local worn = TM.current(nil, CFG.TeamWax) == CFG.TeamWax -- (on since before the buy: nothing to wait for)
-        while S.alive and TM.current(nil, CFG.TeamWax) ~= CFG.TeamWax and now() - t0 < 5 do nap(0.1) end
-        if TM.current(nil, CFG.TeamWax) == CFG.TeamWax then
+        local worn = TM.current(nil, TM.placeTeam()) == TM.placeTeam() -- (on since before the buy: nothing to wait for)
+        while S.alive and TM.current(nil, TM.placeTeam()) ~= TM.placeTeam() and now() - t0 < 5 do nap(0.1) end
+        if TM.current(nil, TM.placeTeam()) == TM.placeTeam() then
             if not (worn and genv.SAB_EARLYWAX ~= false) then nap(0.3) end
         else
             note("wax team did not come on in time - placing anyway")
@@ -2265,6 +2265,14 @@ end
 -- through the last 60 s: 20 s of glaze-team time (~15 s on the clock) is plenty for a switch that takes about
 -- a second, and the farm team (money, luck, find) stays on ~20 s longer at every finish.
 -- getgenv().SAB_GLAZELEAD = n for another cap, false = the setting as it is (45).
+-- (Dec 24, measured 16:41-17:41 on six accounts: 71 waxes finished with the glaze team on (+26-30%), 3 came
+-- out glazed - no more than without pets. Update 11 (Dec 19): "your pets' glaze boosts work while you're
+-- away", and stations got a "GlazeAhead" label: the glaze looks decided when the butter is PLACED.)
+-- getgenv().SAB_GLAZEPLACE = true: the glaze team is worn while placing instead of the wax team.
+function TM.placeTeam()
+    if genv.SAB_GLAZEPLACE == true and CFG.TeamGlaze ~= "" then return CFG.TeamGlaze end
+    return CFG.TeamWax
+end
 function TM.lead()
     local cap = genv.SAB_GLAZELEAD
     if cap == false then return CFG.GlazeLead end
@@ -2319,8 +2327,8 @@ function TM.tick()
         want, why = CFG.TeamGlaze, (" - the admin snap finishes every wax in %ds"):format(math.max(0, math.floor(snap)))
     elseif CFG.TeamGlaze ~= "" and (TM.glazeFor or now() < (TM.afterUntil or 0)) then
         want, why = CFG.TeamGlaze, TM.glazeFor and (" - station " .. TM.glazeFor.st.Name .. " finishes soon") or ""
-    elseif CFG.TeamWax ~= "" and (TM.placing or TM.aboutToPlace()) then
-        want, why = CFG.TeamWax, " - placing a butter"
+    elseif TM.placeTeam() ~= "" and (TM.placing or TM.aboutToPlace()) then
+        want, why = TM.placeTeam(), " - placing a butter"
     elseif CFG.TeamFull ~= "" and TM.allBusy() then
         want, why = CFG.TeamFull, " - every station is busy"
     else

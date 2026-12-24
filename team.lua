@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 99 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 100 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -169,7 +169,11 @@ end
 T.pass = { at = -1e9 }
 local function passState()
   if os.clock() - T.pass.at < 45 then return T.pass end
+  -- (v100: this still asked the Thanksgiving pass, over since Dec 4, every 45 s on every account - the status, the
+  -- ALTS tab and rank 20 knew nothing of the Christmas pass.) Off: SAB_TEAM_PASSOLD = true
   local r = RS.Remotes:FindFirstChild("ThanksgivingAction")
+  local X = RS.Remotes:FindFirstChild("ChristmasPassAction")
+  if X and G.SAB_TEAM_PASSOLD ~= true and os.time() < (T.xmasClaimEnd or 0) then r = X end
   local ok, st = pcall(function() return r:InvokeServer("state") end)
   local P = { at = os.clock(), live = false, open = 0, need = false }
   if ok and type(st) == "table" then
@@ -251,7 +255,9 @@ function T.peers()
         for k, v in body:gmatch("(%w+)=([^\n]*)") do s[k] = tonumber(v) or v end
         s.fresh = type(s.t) == "number" and os.time() - s.t < 45 and s.job == game.JobId
         s.player = Players:FindFirstChild(name)
-        out[#out + 1] = s
+        -- (v100: the four retired accounts' files of Dec 13 filled the ALTS tab's 8 rows - trashgame6o9 and the
+        -- totals line fell off the end. Not written for 2 days = not listed.) Off: SAB_TEAM_OLDPEERS = true
+        if G.SAB_TEAM_OLDPEERS == true or s.player or type(s.t) ~= "number" or os.time() - s.t < 2 * 86400 then out[#out + 1] = s end
       end
     end
   end
@@ -393,14 +399,20 @@ function T.claimXmas()
   local r = RS.Remotes:FindFirstChild("ChristmasPassAction")
   if not r then return 0 end
   -- (v85: with only rank 20 left the attribute stays at 1 - the state is read once a minute, not every tick)
-  if T.role ~= "main" and os.clock() < T.xmasAt then return 0 end
+  if os.clock() < T.xmasAt then return 0 end
   if T.role == "main" then
+    -- (v100: rank 20 is a butter that lands in the hand. Never asked with something held, a refusal is logged and
+    -- asked again in a minute - it was two silent calls every 4 s.) Off: SAB_TEAM_TREEHANDS = false
+    local h = LP:GetAttribute("SquishyEquipped")
+    if h ~= nil and h ~= "" and G.SAB_TEAM_TREEHANDS ~= false then return 0 end
     local ok, res = pcall(function() return r:InvokeServer("claimAll") end)
     if ok and type(res) == "table" and res.ok then
       T.claimed = T.claimed + n
       note("TEAM: claimed " .. n .. " Christmas pass rank reward(s): " .. tostring(res.text or ""))
       return n
     end
+    T.xmasAt = os.clock() + 60
+    note("TEAM: Christmas pass claimAll refused: " .. tostring(type(res) == "table" and (res.reason or res.text) or res))
   end
   local ok, st = pcall(function() return r:InvokeServer("state") end)
   if not (ok and type(st) == "table") then return 0 end
@@ -785,6 +797,9 @@ T.altTick = altTick
 -- way to the main, a pet trade) is switched on again. Off: getgenv().SAB_TEAM_RUNGUARD = false.
 T.rg = { since = nil, n = 0 }
 T.RUNGUARD = 240
+T.RUNSOON = 25 -- (v100: 240 s only for CHURN's own stop - capHit; a team job that broke off in the middle - the pad's
+-- BuyPrompt gone during its 0.3-0.6 s waits: b.Parent = nil - left the account idle for 4 min. No job keeps
+-- CHURN off this long outside the loop but a give, a trade and a Limited.) Off: SAB_TEAM_RUNSOON = false
 function T.runGuard()
   local SAB = G.SAB
   local S = SAB and SAB.S
@@ -793,15 +808,24 @@ function T.runGuard()
     or (T.lim and T.lim.busy) or (T.tr and T.tr.active) or (T.feed and T.feed.limPause)
   if hold then T.rg.since = nil return false end
   T.rg.since = T.rg.since or os.clock()
-  if os.clock() - T.rg.since < T.RUNGUARD then return false end
+  local wait = (S.capHit or T.giving or G.SAB_TEAM_RUNSOON == false) and T.RUNGUARD or T.RUNSOON
+  if os.clock() - T.rg.since < wait then return false end
   T.rg.since, T.rg.n = nil, T.rg.n + 1
   local why = S.capHit and tostring(S.capMsg) or "left paused by a team job that never finished"
   if S.capHit then S.capAt = -1e9 end -- (its own retry in decide() then runs at once)
   S.running = true
-  note(("TEAM: CHURN was stopped for %d min (%s) - running again"):format(math.floor(T.RUNGUARD / 60), why))
+  note(("TEAM: CHURN was stopped for %d s (%s) - running again"):format(wait, why))
   return true
 end
 
+-- (v100) the user pressed STOP: CHURN keeps that as AutoStart = false (not its own stop, not a team job's pause)
+-- Off: SAB_TEAM_USERSTOP = false.
+function T.userStop()
+  local SAB = G.SAB
+  local S = SAB and SAB.S
+  return G.SAB_TEAM_USERSTOP ~= false and S ~= nil and SAB.CFG ~= nil and SAB.CFG.AutoStart == false and S.running == false
+    and not S.capHit and not (T.tr and T.tr.active) and not T.giving and not (T.lim and T.lim.busy)
+end
 -- crates cost cash to open (a Bake Shop Crate $2.4e20, one every 2 min) and the best butter one rolls
 -- costs its own price ($7.8e21) on the pad: an account that spends its cash opening crates cannot buy
 -- the Blueberry Pie when it comes (seen Nov 28: "cash short" on three alts). Best only: a crate is
@@ -2914,6 +2938,10 @@ function T.stop() stop0() for _, c in ipairs(T.conns) do pcall(function() c:Disc
 
 ---------------------------------------------------------------- the ALTS tab in CHURN
 local PASS_END = 1796083200 -- Thanksgiving pass: Dec 1 00:00 UTC (Nov 30, 5 PM in Calgary)
+pcall(function() -- (v100) the Christmas pass: the same 4300 points, its quests end Dec 30 00:00 UTC
+  local c = require(RS.Modules.ChristmasPassConfig)
+  if G.SAB_TEAM_PASSOLD ~= true and tonumber(c.endsAt) then PASS_END = tonumber(c.endsAt) end
+end)
 local RANK20 = 4300
 local function paceText(points, open)
   points = tonumber(points)
@@ -3579,7 +3607,10 @@ function T.questSlots()
   local held = LP:GetAttribute("SquishyEquipped")
   -- (the slots in use are read from the stack itself - empty ones plus the quest butters in it - so a
   -- reload of team.lua does not lose them: Dec 10 19:00, two alts were left 14 and 19 short)
-  if not T.starter then
+  -- (v100: the whole stack was read here every 30 s on every alt; with no slot in use, none wanted and the stack not
+  -- full there is nothing to do: once after loading and every 10 min.) Off: SAB_TEAM_QSREADS = true
+  if not T.starter and (Q.stored > 0 or T.full or os.clock() >= (Q.lookAt or 0) or G.SAB_TEAM_QSREADS == true) then
+    Q.lookAt = os.clock() + 600
     Q.at = os.clock() + 30
     local v0 = esCall("State")
     local st0 = v0 and v0.state
@@ -5539,6 +5570,14 @@ task.spawn(function()
       pcall(writeMe)
       T.stepName = "popupTick"
       pcall(popupTick)
+      local U = SAB.U
+      if U and U.alt and U.alt.Visible then pcall(T.paint) end
+    elseif SAB and SAB.S and SAB.S.alive and T.userStop() then
+      -- (v100: every team job ends with S.running = true - a give, a stuck pad, the lever - so the window's STOP
+      -- was undone by the next one. AutoStart off + not running = the user's STOP: nothing is done until START.)
+      T.mode = "stopped (STOP in the window) - press START to go on"
+      T.stepName = "writeMe"
+      pcall(writeMe)
       local U = SAB.U
       if U and U.alt and U.alt.Visible then pcall(T.paint) end
     elseif SAB and SAB.S and SAB.S.alive then

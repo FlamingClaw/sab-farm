@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 96 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 97 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -4566,7 +4566,11 @@ local function x11Call(name, ...)
   local ok, res = pcall(function() return r:InvokeServer(table.unpack(a, 1, a.n)) end)
   return ok and type(res) == "table" and res.ok == true, res
 end
-local function x11Text(res) return tostring(type(res) == "table" and (res.text or res.reason) or res) end
+local function x11Text(res)
+  if type(res) ~= "table" then return tostring(res) end
+  local r = type(res.result) == "table" and res.result or {}
+  return tostring(res.text or res.reason or (r.tickets and ("%s rolls + %s Gingerbread"):format(tostring(r.tickets), tostring(r.gingerbread))) or "ok")
+end
 function T.x11Tick()
   local X = T.x11
   if G.SAB_TEAM_XMAS11 == false or os.clock() < X.at then return false end
@@ -4634,6 +4638,7 @@ function T.savedBoosts()
   for id, n in tostring(LP:GetAttribute("SavedBoosts") or ""):gmatch("([%w:%.]+)=(%d+)") do o[#o + 1] = { id = id, n = tonumber(n), kind = id:match("^%a+") } end
   return o
 end
+function T.savedCount() local n = 0 for _, b in ipairs(T.savedBoosts()) do n = n + b.n end return n end
 function T.boostPick(now)
   local SAB = G.SAB
   local seat = T.campFirst and SAB and SAB.CF and SAB.CF.seat and SAB.CF.seat() and true or false
@@ -4641,7 +4646,7 @@ function T.boostPick(now)
   local ends = { potion = "DailyBoostEndsAt", luck = "GuildPerkLuck", wax = "GuildPerkWax", glaze = "GuildPerkGlaze" }
   for _, b in ipairs(T.savedBoosts()) do
     local go = false
-    if b.kind == "potion" then go = seat
+    if b.kind == "potion" then go = seat or T.savedCount() >= 22 -- (the bag holds 30: with it nearly full, not only at the fire)
     elseif b.kind == "luck" then go = not T.campFirst and SAB ~= nil and SAB.S.running == true
     elseif b.kind == "wax" or b.kind == "glaze" then go = waxing >= 8 end
     if go and ends[b.kind] and (tonumber(LP:GetAttribute(ends[b.kind])) or 0) <= now and os.clock() >= (T.bst.wait[b.kind] or 0) then return b end

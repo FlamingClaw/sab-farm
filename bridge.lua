@@ -538,13 +538,15 @@ tspawn(function()
     twait(1 + attempt + math.random() * 3)
   end
   if okW then B.upload("out/hello.txt", table.concat(info, "\n")) end
+  -- (a failed hello no longer ends the bridge: 403 is also GitHub's "too many writes", which six clients
+  -- joining together can cause, and nothing started the polling again until a rejoin. The uploads have their
+  -- own waiting.)
   if not okW then
-    if wcode == 404 or wcode == 403 then
+    if wcode == 404 or wcode == 401 then
       setStatus("can't write to " .. REPO .. " (" .. tostring(wcode) .. "): check token access", RED)
-    else
-      setStatus("hello upload failed (" .. tostring(wcode) .. ")", RED)
+      return
     end
-    return
+    setStatus("hello upload failed (" .. tostring(wcode) .. ") - listening anyway", AMBER)
   end
   setStatus("Claude connected (" .. LP.Name .. ")", GREEN)
 

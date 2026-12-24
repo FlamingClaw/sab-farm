@@ -211,6 +211,7 @@ local function writeMe()
     "guild=" .. (T.clan.n > 0 and (T.clan.done .. "/" .. T.clan.n) or "none"),
     "gname=" .. tostring(T.clan.inClan and T.clan.name or ""),
     "gpts=" .. tostring(T.clan.points or 0),
+    "gcap=" .. tostring(T.clan.inClan and type(T.clan.bank) == "table" and T.clan.bank.captain == true),
     "gid=" .. tostring(T.clan.inClan and T.clan.id or ""),
     "graw=" .. tostring(T.clan.inClan and T.clan.raw or ""),
     "plan=" .. table.concat(T.planList and T.planList() or {}, ","),
@@ -2722,21 +2723,8 @@ function T.housekeep()
   if not SAB then return end
   pcall(T.noRejoin)
   if SAB.CFG.MemLimit ~= T.MEMLIMIT then SAB.CFG.MemLimit = T.MEMLIMIT end
-  -- (v59, the user Dec 10: "re-enable the guild exp upgrade auto buy by the alts only") switched on once
-  -- per alt and saved (SAB/team/gxp_on_<name>.txt remembers it was done: the GUILD XP BUYS switch is
-  -- the user's again after that). The main's guild points stay the user's (never on there).
-  -- (v63: the main too - the user Dec 10 19:09, "use the mains guild points as u see fit")
-  if (T.role == "alt" or T.role == "main") and not T.guildSave() then
-    local mark = DIR .. "/gxp_on_" .. T.me .. ".txt"
-    local okF, body = pcall(readfile, mark)
-    if not (okF and type(body) == "string" and body ~= "") then
-      SAB.CFG.GuildXpBuy = true
-      T.g.shopAt = 0
-      T.hk.saveAt = 0
-      pcall(writefile, mark, "GuildXpBuy switched on " .. os.date("!%Y-%m-%d %H:%M") .. " UTC (team v59)")
-      note("TEAM: guild XP buys switched on (saved)")
-    end
-  end
+  -- (the v59 one-time switch-on of GUILD XP BUYS is gone: with the save-points rule off again (Dec 24) a new
+  -- account would have spent its points on XP gifts instead of the guild's upgrades. The switch stays the user's.)
   -- (v56, the user Dec 7: "picnic crate is still being selected to stop on") a crate ticked by hand
   -- once stays in the saved config for good (PicnicCrate from when Picnic was the top rarity): any
   -- crate tick below the best butter's rarity is cleared and the config saved - the best crate is
@@ -2895,7 +2883,11 @@ function T.adventTick()
   end
   if did > 0 then st = advState(r) or st end
   T.adv.msg = ("advent: %d opened, today %d%s"):format(tonumber(st.openedCount) or 0, today, st.butter and ", butter claimed" or "")
-  if st.butterReady and not st.butter then advButter(r) end
+  if st.butterReady and not st.butter then
+    advButter(r)
+    -- (it waited on full hands / the main: looked at again in 20 s, not in 5 min)
+    if tostring(T.adv.msg):find("butter waits", 1, true) then T.adv.at = os.clock() + 20 end
+  end
 end
 T.conns = T.conns or {}
 T.conns[#T.conns + 1] = LP:GetAttributeChangedSignal("SquishyEquipped"):Connect(function()
@@ -3972,11 +3964,14 @@ function T.guildBank()
   T.bankDonating = false
   local R = RS.Remotes:FindFirstChild("ClanRequest")
   local mine, sum, richest = tonumber(T.clan.points) or 0, tonumber(T.clan.points) or 0, true
+  -- (points go into the bank only while one of our accounts here is the Captain: only the Captain spends it)
+  local ourCap = T.clan.bank.captain == true
   for _, s in ipairs(T.peers()) do
     if s.fresh and s.name ~= T.me then
       local p = tonumber(s.gpts) or 0
       if T.clan.id ~= "" and tostring(s.gid or "") == T.clan.id then
         sum = sum + p
+        if tostring(s.gcap) == "true" then ourCap = true end
         if p > mine or (p == mine and s.name < T.me) then richest = false end
       end
     end
@@ -3986,6 +3981,7 @@ function T.guildBank()
   if not (R and card) then T.bankT.msg = ("bank %d + ours %d, saving for %s"):format(bank, sum, tostring(cost or "nothing more")) return end
   T.bankT.msg = ("bank %d + ours %d / %d for %s"):format(bank, sum, cost, card)
   local isCap = T.clan.bank.captain == true
+  if not ourCap then T.bankT.msg = T.bankT.msg .. " - waiting: none of ours here is the Captain" return end
   if not (isCap and bank >= cost) and not (bank < cost and bank + sum >= cost and richest and mine >= 50) then return end
   -- everything again from a fresh answer before a point is spent
   local ok, v = pcall(function() return R:InvokeServer("state") end)

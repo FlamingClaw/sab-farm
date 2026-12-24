@@ -1,43 +1,73 @@
---[[ SAB alt boot: one line per account after joining the private server.
-  loadstring(game:HttpGet("https://raw.githubusercontent.com/FlamingClaw/sab-farm/dev/altboot.lua?t=" .. tick()))()
-  Loads the bridge and CHURN, then the multi-account settings:
-    o_oFlame3 (main): Auto Roll on, keeps Sushi + Dotonbori crates (its Sushi waxes are what the alts help)
-    every other account (alt): see team.lua (quest-aware keep/sell, gifts never sold, campfire rules)
-    all: help waxes, quests, memory limit 1600 MB, and NO automatic rejoins (scripts can't rejoin a private
-    server, so CHURN's fallback would land in a public one)
+--[[ SAB alt boot v2: safe as the autoexec line of every account (six clients starting together).
+  loadstring(game:HttpGet("https://raw.githubusercontent.com/FlamingClaw/sab-farm/dev/altboot.lua"))()
+  Loads the bridge at once, then CHURN and team.lua:
+   - one boot at a time per client (autoexec + the line run by hand);
+   - the accounts start 5 s apart, the main first (the alts hand it their Limiteds);
+   - the newest commit is looked up once for all clients on this PC (SAB/boot_ref.txt, 90 s): the GitHub API
+     allows 60 calls an hour without a token;
+   - every file: 4 tries, 30 s each, must compile; the last good copy (SAB/cache/) when GitHub is down.
 ]]
 local MAIN = "o_oFlame3"
--- GitHub's raw links for a branch can be minutes stale, so the files are loaded by the branch's
--- newest commit (looked up once); the branch link is the fallback
-local BRANCH = "dev" -- dev while the team build is tested
-local REF = BRANCH
-pcall(function()
-  -- (a cache-buster: the executor's HttpGet answers a repeated URL from its cache for the whole session)
-  local body = game:HttpGet("https://api.github.com/repos/FlamingClaw/sab-farm/commits/" .. BRANCH .. "?t=" .. math.floor(tick()))
-  REF = body:match('"sha"%s*:%s*"(%x+)"') or BRANCH
-end)
-local function url(file) return "https://raw.githubusercontent.com/FlamingClaw/sab-farm/" .. REF .. "/" .. file .. (REF == BRANCH and ("?t=" .. tick()) or "") end
-local BR, FARM, TEAM = url("bridge.lua"), url("SAB_Farm.lua"), url("team.lua")
-if not game:IsLoaded() then game.Loaded:Wait() end
--- only in Stack A Butter Squishy (safe in an autoexec folder). (Dec 10: the game's new Guild Islands are
--- their own place, 97201694246494, in the same game - universe 10638886777 - so the game is checked, not
--- only the main place.)
-local SAB_PLACES = { [80959592833753] = true, [97201694246494] = true }
-print("SAB altboot: place " .. tostring(game.PlaceId) .. ", game " .. tostring(game.GameId))
-if not SAB_PLACES[game.PlaceId] and game.GameId ~= 10638886777 then print("SAB altboot: not Stack A Butter Squishy - stopped") return end
-print("SAB altboot: loading the bridge and CHURN")
+local ORDER = { o_oFlame3 = 0, FlamedYou2 = 1, Lightning_God121 = 2, trashgame6o9 = 3, PINKYSAYSG = 4, Trashgame6o9o = 5 }
+local STEP = 5
+local BRANCH = "dev"
 local G = getgenv()
-local LP = game:GetService("Players").LocalPlayer
-if not (G.SAB_BRIDGE and G.SAB_BRIDGE.alive) then
-  pcall(function() loadstring(game:HttpGet(BR))() end)
+if type(G.SAB_BOOTING) == "number" and os.clock() - G.SAB_BOOTING < 240 then print("SAB altboot: already starting here") return end
+G.SAB_BOOTING = os.clock()
+if not game:IsLoaded() then game.Loaded:Wait() end
+local SAB_PLACES = { [80959592833753] = true, [97201694246494] = true }
+if not SAB_PLACES[game.PlaceId] and game.GameId ~= 10638886777 then G.SAB_BOOTING = nil print("SAB altboot: not Stack A Butter Squishy - stopped") return end
+local Players = game:GetService("Players")
+while not Players.LocalPlayer do task.wait(0.2) end
+local LP = Players.LocalPlayer
+local function get(u, secs) -- HttpGet with a time limit (it can hang)
+  local done, ok, body = false, false, nil
+  task.spawn(function() ok, body = pcall(function() return game:HttpGet(u) end) done = true end)
+  local t0 = os.clock()
+  while not done and os.clock() - t0 < (secs or 30) do task.wait(0.2) end
+  return (done and ok and type(body) == "string") and body or nil
 end
-if not G.SAB then
-  task.spawn(function() pcall(function() loadstring(game:HttpGet(FARM))() end) end)
+pcall(makefolder, "SAB") pcall(makefolder, "SAB/cache")
+local REFF = "SAB/boot_ref.txt"
+local function findRef()
+  local okR, t = pcall(readfile, REFF)
+  local sha, at = tostring(okR and t or ""):match("^(%x+) (%d+)")
+  if sha and #sha == 40 and math.abs(os.time() - tonumber(at)) < 90 then return sha end
+  local body = get("https://api.github.com/repos/FlamingClaw/sab-farm/commits/" .. BRANCH .. "?t=" .. os.time(), 15)
+  local new = body and body:match('"sha"%s*:%s*"(%x+)"')
+  if new and #new == 40 then pcall(writefile, REFF, new .. " " .. os.time()) return new end
+  return BRANCH
 end
-local t0 = os.clock()
-while not (G.SAB and G.SAB.CFG and G.SAB.S) and os.clock() - t0 < 120 do task.wait(1) end
+local REF = BRANCH
+local function load(file, minSize) -- -> the compiled file, or nil
+  local cache = "SAB/cache/" .. file
+  for try = 1, 4 do
+    local ref = try <= 2 and REF or BRANCH
+    local src = get("https://raw.githubusercontent.com/FlamingClaw/sab-farm/" .. ref .. "/" .. file .. "?t=" .. os.time() .. try, 30)
+    if src and #src >= minSize then
+      local f = loadstring(src)
+      if f then pcall(writefile, cache, src) return f end
+    end
+    task.wait(3 * try + math.random() * 2)
+  end
+  local okC, src = pcall(readfile, cache)
+  local f = okC and type(src) == "string" and #src >= minSize and loadstring(src) or nil
+  warn("SAB altboot: " .. file .. (f and " from the last good copy (GitHub did not answer)" or " could not be loaded"))
+  return f
+end
+task.wait((ORDER[LP.Name] or 6) * STEP)
+REF = findRef()
+if not (G.SAB_BRIDGE and G.SAB_BRIDGE.alive) then local f = load("bridge.lua", 5000) if f then task.spawn(f) end end
+local function alive() return G.SAB and G.SAB.CFG and G.SAB.S and G.SAB.S.alive ~= false end
+for _ = 1, 2 do -- (a second round when CHURN did not come up)
+  if alive() then break end
+  local f = load("SAB_Farm.lua", 100000)
+  if f then task.spawn(f) end
+  local t0 = os.clock()
+  while f and not alive() and os.clock() - t0 < 90 do task.wait(1) end
+end
 local SAB = G.SAB
-if not SAB then warn("altboot: CHURN did not load") return end
+if not alive() then G.SAB_BOOTING = nil warn("altboot: CHURN did not load") return end
 local CFG, S, HX, PF = SAB.CFG, SAB.S, SAB.HX, SAB.PF
 CFG.Rejoin = false
 S.rejoining = true
@@ -51,12 +81,11 @@ CFG.TeamNormal, CFG.TeamFull, CFG.TeamGlaze, CFG.TeamWax = "farm", "full", "glaz
 CFG.Teams, CFG.AutoBuild = true, true
 CFG.PetBuy, CFG.PetWish = true, true
 CFG.SnapGlaze, CFG.Collect, CFG.SellJunk, CFG.AutoStart = true, true, true, true
-CFG.Ghost, CFG.GhostHelps = false, false
-CFG.Shower = false         -- as on the phone: no running off after falling butters
+CFG.GhostHelps = false     -- (GHOST: FULL is team.lua's, on every account)
+CFG.Shower = true          -- (the user, Dec 12: grab the admin showers)
 if LP.Name == MAIN then
   -- as the phone's "dotonbori sushi" config had it
   CFG.Every = 600          -- collect every 10 min (stays at the campfire longer)
-  CFG.GhostHelps = true    -- hidden helps
   CFG.AutoFuse = true      -- the Fuse Pass: 3 copies a fuse
   CFG.HelpGuild = false
   CFG.AutoIndex = false
@@ -72,7 +101,7 @@ else
 end
 -- six game clients on one PC: everything that saves CPU / GPU / memory (each is a switch in SETUP)
 CFG.Lite, CFG.Calm, CFG.NoRender = true, true, true
-CFG.HideHud = false        -- the game's own screens stay visible (the user's choice, Nov 26)
+CFG.HideHud = LP.Name ~= MAIN -- (Dec 12: hidden on the alts, visible on the main)
 CFG.HideBases, CFG.HideMine = true, true
 CFG.FpsCap = 15
 CFG.MainAccount = MAIN
@@ -82,7 +111,6 @@ local function k(n) return (n:lower():gsub("butter$", "")) end
 if LP.Name == MAIN then
   CFG.AutoRoll = true
   CFG.BestCrate = true
-  CFG.Targets.sushi = true
 end
 -- help pause at 72% of the memory limit (the live build still has a fixed 900 MB)
 if not HX._due0 then HX._due0 = HX.due end
@@ -105,7 +133,13 @@ if SAB.saveConfig then
   pcall(SAB.setAutoload, name)
 end
 -- the team module: shared status between the accounts, the main's Sushi feeder, the alts' rules
-pcall(function() loadstring(game:HttpGet(TEAM))() end)
+for _ = 1, 2 do
+  local f = load("team.lua", 100000)
+  if f then pcall(f) end
+  if G.SAB_TEAM and G.SAB_TEAM.alive then break end
+end
+if not (G.SAB_TEAM and G.SAB_TEAM.alive) then warn("altboot: team.lua did not load") end
 G.SAB_ALT_BOOT = os.time()
 G.SAB_ALT_REF = REF
+G.SAB_BOOTING = nil
 print("altboot: " .. LP.Name .. (LP.Name == MAIN and " (main)" or " (alt)") .. " ready")

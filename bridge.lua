@@ -169,7 +169,13 @@ local function api(method, path, body, accept, etag)
   if body then h["Content-Type"] = "application/json" end
   nonce = nonce + 1
   local url = "https://api.github.com/repos/" .. OWNER .. "/" .. REPO .. path
-  local ok, r = pcall(req, { Url = url, Method = method, Headers = h, Body = body })
+  -- (Dec 24: in its own thread with a time limit - one request that never came back would have ended the
+  -- polling for good)
+  local done, ok, r = false, nil, nil
+  tspawn(function() ok, r = pcall(req, { Url = url, Method = method, Headers = h, Body = body }) done = true end)
+  local t0 = clock()
+  while not done and clock() - t0 < 45 do twait(0.05) end
+  if not done then return nil, "no answer in 45 s" end
   if not ok then return nil, tostring(r) end
   if type(r) ~= "table" then return nil, "bad response" end
   return r

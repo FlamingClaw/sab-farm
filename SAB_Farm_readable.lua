@@ -1,9 +1,9 @@
--- CHURN v38 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
+-- CHURN v39 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
 -- It buys ONLY the butters ticked in the BUTTERS tab (or what Auto Index / Best butter want), and it
 -- checks what is actually in your hands before waxing anything, so a butter someone gifts you is never
 -- placed. It never spends Robux: every Robux prompt is dropped while it runs. Limited butters are waxed
 -- only on CFG.MainAccount. With team.lua (loaded by altboot.lua) several accounts work as one team.
-local VERSION = "v38"
+local VERSION = "v39"
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local function toast(msg)
@@ -1167,8 +1167,8 @@ function TM.place()
     if CFG.Teams and CFG.TeamWax ~= "" then
         TM.placing = true
         local t0 = now()
-        while S.alive and TM.current() ~= CFG.TeamWax and now() - t0 < 5 do nap(0.1) end
-        if TM.current() == CFG.TeamWax then
+        while S.alive and TM.current(nil, CFG.TeamWax) ~= CFG.TeamWax and now() - t0 < 5 do nap(0.1) end
+        if TM.current(nil, CFG.TeamWax) == CFG.TeamWax then
             nap(0.3)
         else
             note("wax team did not come on in time - placing anyway")
@@ -2160,25 +2160,30 @@ function TM.teams()
     local d = PX.data()
     return (d and d.teams) or {}, d
 end
-function TM.current(d)
+function TM.current(d, prefer) -- prefer: the team asked about - two saved teams can hold the same pets (Dec 24:
+    -- "farm" and "full" were the same on an alt, only the first was ever found, and it was put on again every second)
     d = d or PX.data()
     if not d then return "" end
+    local first
     local eq = {}
     for _, id in ipairs(d.equipped or {}) do eq[tostring(id)] = true end
     for _, t in ipairs(d.teams or {}) do
         local pets = t.pets or {}
         local same = #pets == #(d.equipped or {})
         if same then for _, id in ipairs(pets) do if not eq[tostring(id)] then same = false break end end end
-        if same then return t.name end
+        if same then
+            if prefer == nil or t.name == prefer then return t.name end
+            first = first or t.name
+        end
     end
-    return ""
+    return first or ""
 end
 function TM.equip(name)
     local list, d = TM.teams()
     local idx
     for i, t in ipairs(list) do if t.name == name then idx = i break end end
     if not idx then TM.msg = "no saved team called " .. tostring(name) return false end
-    if TM.current(d) == name then return true end
+    if TM.current(d, name) == name then return true end
     for _ = 1, 4 do
         local r = PX.call("teamEquip", idx)
         if type(r) == "table" and r.ok then
@@ -2312,7 +2317,7 @@ function TM.tick()
         want = CFG.TeamNormal
     end
     TM.want = want
-    local cur = TM.current()
+    local cur = TM.current(nil, want ~= "" and want or nil)
     TM.cur = cur
     if want ~= "" and cur ~= want and now() >= (TM.nextTry or 0) then
         TM.nextTry = now() + 1.1
@@ -2632,7 +2637,7 @@ function FU.owned(d) -- your pets (not the ones still arriving), as { id, name, 
     for _, id in ipairs(d and d.arriving or {}) do arriving[tostring(id)] = true end
     for _, p in ipairs(d and d.pets or {}) do
         if not arriving[tostring(p.id)] then
-            out[#out + 1] = { id = tostring(p.id), name = p.name, variant = p.variant or "", named = p.named or (p.nickname and p.nickname ~= "") }
+            out[#out + 1] = { id = tostring(p.id), name = p.name, variant = p.variant or "", named = p.named or p.locked or (p.nickname and p.nickname ~= "") }
         end
     end
     return out
@@ -3089,14 +3094,19 @@ PF.reel = {}
 function PF.rollFx(on)
     if on then
         local R = RS:FindFirstChild("Remotes")
-        local ev = R and R:FindFirstChild("SquishyRollAnimation")
-        if not ev or type(getconnections) ~= "function" then return end
-        local ok, cs = pcall(getconnections, ev.OnClientEvent)
-        for _, c in ipairs(ok and cs or {}) do
-            local src = ""
-            pcall(function() src = debug.info(c.Function, "s") end)
-            if type(src) == "string" and src:find("SquishyHandler", 1, true) and not PF.reel[c] then
-                if pcall(function() c:Disable() end) then PF.reel[c] = true end
+        if not R or type(getconnections) ~= "function" then return end
+        -- (Dec 24: and CountSquishyStack - every few seconds the game squishes each butter of your stack and
+        -- pops a "+$" over it. Only a show: the cash is the server's.)
+        for _, nm in ipairs({ "SquishyRollAnimation", "CountSquishyStack" }) do
+            local ev = R:FindFirstChild(nm)
+            local ok, cs = false, nil
+            if ev then ok, cs = pcall(getconnections, ev.OnClientEvent) end
+            for _, c in ipairs(ok and cs or {}) do
+                local src = ""
+                pcall(function() src = debug.info(c.Function, "s") end)
+                if type(src) == "string" and src:find("SquishyHandler", 1, true) and not PF.reel[c] then
+                    if pcall(function() c:Disable() end) then PF.reel[c] = true end
+                end
             end
         end
     else
@@ -3353,13 +3363,13 @@ end
 --   SignDodge, Cannon, TeleportPads   sign and base-skin animations
 -- The stairs gate (it changes collisions) and anything that runs the farm's prompts stays on.
 PF.CALM = { "LocalScript.SquishyHandler", "LocalScript.GlazeHandler", "LocalScript.ConveyorHandler", "LocalScript.DeckHandler",
-    "PetHandler.Walker", "PetHandler.Meadow", "FloorTeleportHandler.SignDodge", "BaseSkinHandler.Cannon", "BaseSkinHandler.TeleportPads" }
+    "PetHandler.Walker", "PetHandler.Animator", "PetHandler.Meadow", "FloorTeleportHandler.SignDodge", "BaseSkinHandler.Cannon", "BaseSkinHandler.TeleportPads" }
 PF.calmed, PF.calmedF = {}, setmetatable({}, { __mode = "k" })
 function PF.calmScan() -- (again every 20 s: the game makes new ones after a respawn)
     if not CFG.Calm or type(getconnections) ~= "function" then return 0 end
     local RunS = game:GetService("RunService")
     local n = 0
-    for _, nm in ipairs({ "RenderStepped", "Heartbeat", "Stepped" }) do
+    for _, nm in ipairs({ "RenderStepped", "PreRender", "Heartbeat", "Stepped" }) do -- (PreRender: the pet animator)
         local okS, sig = pcall(function() return RunS[nm] end)
         local ok, cs = false, nil
         if okS and sig then ok, cs = pcall(getconnections, sig) end
@@ -6445,6 +6455,7 @@ pcall(function()
                     -- the guild's paid buttons: "Refresh" quests and making a guild with Robux (read Nov 26)
                     local a1, _, a3 = ...
                     if ok and nm == "ClanRequest" and (a1 == "refresh" or (a1 == "create" and a3 == "robux")) then nm = "ClanRequest " .. a1 end
+                    if ok and nm == "DiceAction" and a1 == "buy" then nm = "ClanRequest refresh" end -- (Dec 24: dice packs are Robux)
                     if ok and (BLOCK[nm] or nm == "ClanRequest refresh" or nm == "ClanRequest create") and S.alive then
                         NR.n, NR.last = NR.n + 1, nm
                         return NC.BLOCK
@@ -6455,12 +6466,20 @@ pcall(function()
             S.ncH = NC.h
         end)
         -- opened by the server anyway: close it before the store window comes up
+        -- (Dec 24: these events need thread identity 3+, and Real runs this script at 2 - every Connect failed
+        -- without a word, so no closer was on. Each now goes on from its own thread at 8, and says if it can't.)
+        NR.on, NR.err = 0, nil
+        local setId = setthreadidentity or setidentity
         local function closer(ev, finish)
-            pcall(function()
-                track(MPS[ev]:Connect(function(a, b)
-                    NR.n, NR.last = NR.n + 1, ev .. (b ~= nil and (" #" .. tostring(b)) or "") -- (which product, for the log)
-                    pcall(finish, a, b)
-                end))
+            task.spawn(function()
+                if setId then pcall(setId, 8) end
+                local ok, e = pcall(function()
+                    track(MPS[ev]:Connect(function(a, b)
+                        NR.n, NR.last = NR.n + 1, ev .. (b ~= nil and (" #" .. tostring(b)) or "") -- (which product, for the log)
+                        pcall(finish, a, b)
+                    end))
+                end)
+                if ok then NR.on = NR.on + 1 else NR.err = ev .. ": " .. tostring(e) end
             end)
         end
         closer("PromptProductPurchaseRequested", function(a, b)
@@ -6483,9 +6502,12 @@ pcall(function()
         end)
         if not ok then S.hideErr = tostring(err) end
     end
-    hidePurchaseApp()
     task.spawn(function() -- the log says when one was stopped
+        local setId = setthreadidentity or setidentity
+        if setId then pcall(setId, 8) end -- (CoreGui: see the closers above)
+        hidePurchaseApp()
         local seen = G.SAB_NOROBUX.n
+        task.delay(20, function() if S.alive and G.SAB_NOROBUX.err then note("ROBUX GUARD: a purchase event is not watched - " .. G.SAB_NOROBUX.err:sub(1, 100)) end end)
         while S.alive do
             task.wait(5)
             hidePurchaseApp()

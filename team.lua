@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 95 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 96 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -232,12 +232,17 @@ local function writeMe()
 end
 T.writeMe = writeMe
 function T.peers()
+  -- (v96, Dec 24 performance review: ~54 files read, 6-9 ms, on every call and 19 calls in 24 s on the main.
+  -- The writers update every 4-6 s, so one read serves a second.) Off: SAB_TEAM_PEERCACHE = false
+  local pc = T.peerCache
+  if pc and G.SAB_TEAM_PEERCACHE ~= false and os.clock() - pc.at < 1 then return pc.out end
   local out = {}
   local ok, fs = pcall(listfiles, DIR)
   for _, f in ipairs(ok and fs or {}) do
     local name = tostring(f):match("([^/\\]+)%.txt$")
     -- (the folder also holds trade orders and the owed list: only account names count)
-    if name and name ~= T.me and not name:find("^trade_") and not name:find("^given_") and name ~= "owed" then
+    if name and name ~= T.me and not name:find("^trade_") and not name:find("^given_") and name ~= "owed"
+      and not name:find("^stall_") and not name:find("^goislands_") and not name:find("^gxp_on_") and name ~= "econ" and name ~= "si_known" then
       local okr, body = pcall(readfile, DIR .. "/" .. name .. ".txt")
       -- (v59: only account status files - econ.txt, markers and the like were listed as OFFLINE accounts)
       if okr and type(body) == "string" and body:find("^t=%d+") and body:find("\nrole=%a") then
@@ -249,6 +254,7 @@ function T.peers()
       end
     end
   end
+  T.peerCache = { at = os.clock(), out = out }
   return out
 end
 
@@ -270,6 +276,7 @@ local function inv(remote, ...)
   if not r then return false, "no " .. remote end
   local res = table.pack(pcall(r.InvokeServer, r, ...))
   if not res[1] then return false, tostring(res[2]) end
+  if type(res[2]) == "table" then return res[2].ok ~= false, tostring(res[2].text or res[2].reason or "") end -- (v96: { ok = false } was read as a success)
   return res[2] ~= false, tostring(res[3] or res[2] or "")
 end
 local function upgrades()
@@ -340,7 +347,8 @@ local function freebies()
   local U = T.up
   if os.clock() >= U.dailyAt then
     U.dailyAt = os.clock() + 900
-    local ok, m = inv("ClaimDaily")
+    local ok, m = false, ""
+    if LP:GetAttribute("DailyClaimable") ~= false then ok, m = inv("ClaimDaily") end -- (v96: asked again every 15 min all day)
     if ok and m ~= "" and not m:lower():find("already") and not m:lower():find("wait") then note("TEAM: daily reward - " .. m) end
   end
   if not U.offline then
@@ -504,6 +512,7 @@ local function clanState()
   local ok, v = pcall(function() return r:InvokeServer("state") end)
   local d = ok and type(v) == "table" and type(v.data) == "table" and v.data or nil
   if not d then return Cn end -- a failed call keeps what was known
+  Cn.known = true
   local t = d.tasks
   Cn.need, Cn.open, Cn.done, Cn.n, Cn.left, Cn.texts, Cn.giveRar = false, 0, 0, 0, {}, {}, nil
   local clan = type(d.clan) == "table" and d.clan or nil
@@ -1063,7 +1072,7 @@ local function pickAlt(k)
   end
   return choose(all)
 end
-local function give(s)
+local function give0(s)
   local SAB = G.SAB
   local held = LP:GetAttribute("SquishyEquipped")
   SAB.S.running = false
@@ -1095,6 +1104,18 @@ local function give(s)
   end
   SAB.S.running = true
   return ok
+end
+-- (v96, Dec 24: askTick and the hand-change handler both gave the same butter in the same second -
+-- one give at a time)
+local function give(s)
+  if T.giving and os.clock() - T.giving < 15 then return false end
+  local h = LP:GetAttribute("SquishyEquipped")
+  if h == nil or h == "" then return false end
+  T.giving = os.clock()
+  local ok, res = pcall(give0, s)
+  T.giving = nil
+  if not ok then if G.SAB and G.SAB.S then G.SAB.S.running = true end error(res, 0) end
+  return res
 end
 local function padName()
   local p = myPlot()
@@ -1448,6 +1469,7 @@ local function mainTick()
   -- (v42/v43, the user Nov 29: the alts short of the best get it first - only those, never a full one;
   -- while every one of them is busy the main glaze-farms with it in the meantime)
   fillWatch(held)
+  if T.bestOnly and T.bestFill then pcall(T.bestFill) end -- (v96: the main's own count was never read - always "0/150")
   -- every alt station busy: the main waxes its Sushis itself (the user, Nov 26) - its stack is full
   -- of Sushi, so each finish is a glaze ticket (a glazed one replaces a plain one; the old one goes to
   -- storage), with CHURN's own team switching (wax team to place, glaze team before a finish)
@@ -1539,11 +1561,14 @@ local function mainTick()
   else
     T.feed.heldSince, T.feed.soldNote = nil, nil
   end
-  local alt = T.feed.on and pickAlt() or nil
+  -- (v96, Dec 24: v93's "the main waxes its own first" was missing here - it bought its best butter off the
+  -- pad for FlamedYou2 four times with 15-24 of its own stations free)
+  local ownFirst = mainFirst and myFree > 0 and not T.paused
+  local alt = T.feed.on and not ownFirst and pickAlt() or nil
   -- a good butter on the pad while every station of mine is busy: CHURN will not buy it (nowhere to
   -- wax), so the feeder buys it and carries it to the alt
   local pn = padName()
-  if not held and T.isFeed(pn) then alt = T.feed.on and pickAlt(pn) or nil end
+  if not held and T.isFeed(pn) then alt = T.feed.on and not (ownFirst and key(pn) == BEST) and pickAlt(pn) or nil end
   if alt and not held and T.isFeed(pn) then
     local b = buyPrompt()
     -- never without the money: a short buy makes the server offer the butter for Robux
@@ -1659,7 +1684,7 @@ local function inventory(d)
       local e = inv[p.name] or { all = { [""] = 0, Big = 0, Huge = 0 }, spare = { [""] = {}, Big = {}, Huge = {} } }
       inv[p.name] = e
       e.all[v] = (e.all[v] or 0) + 1
-      if not keep[id] and not (p.nickname and p.nickname ~= "") and not p.named and e.spare[v] then table.insert(e.spare[v], id) end
+      if not keep[id] and not p.locked and not (p.nickname and p.nickname ~= "") and not p.named and e.spare[v] then table.insert(e.spare[v], id) end
     end
   end
   return inv
@@ -2108,7 +2133,7 @@ local function sellTick()
   for _, id in ipairs(list) do
     local p = byId[tostring(id)]
     -- never: in a team / worn, named, Exotic or Cosmic, an unknown pet, or one this account's teams would take
-    if p and #ids < 20 and not keep[tostring(id)] and not mine[tostring(id)] and not p.named and not (p.nickname and p.nickname ~= "")
+    if p and #ids < 20 and not keep[tostring(id)] and not mine[tostring(id)] and not p.locked and not p.named and not (p.nickname and p.nickname ~= "")
       and rarityRank(p.name) and not isHigh(p.name) then
       ids[#ids + 1] = tostring(id)
       local k = S0.PX.nice(p.name, p.variant or "")
@@ -2145,7 +2170,7 @@ function T.exoPurge()
   for _, p in ipairs(d.pets or {}) do
     local id = tostring(p.id)
     if #ids < 20 and noBuy(p.name) and (p.variant or "") ~= "Huge" and not keep[id] and not p.named
-      and not (p.nickname and p.nickname ~= "") then
+      and not p.locked and not (p.nickname and p.nickname ~= "") then
       ids[#ids + 1] = id
       local k = S0.PX.nice(p.name, p.variant or "")
       what[k] = (what[k] or 0) + 1
@@ -2843,7 +2868,9 @@ function T.adventTick()
   if not r then return end
   local st = advState(r)
   if not st then return end
-  if st.revealed == false or st.reachable == false then T.adv.msg = "advent not open" return end
+  -- (v96, Dec 24: st.reachable == false only says the 20-door butter is out of reach - every alt had stopped
+  -- opening doors on it since the calendar's last week. The doors themselves stay open.)
+  if st.revealed == false then T.adv.msg = "advent not open" return end
   local opened = advOpened(st)
   local today = math.min(tonumber(st.today) or 0, 25)
   local did = 0
@@ -2855,7 +2882,10 @@ function T.adventTick()
         T.adv.opened = T.adv.opened + 1
         note(("TEAM ADVENT: door %d opened%s"):format(i, res.text and (" - " .. tostring(res.text)) or ""))
       else
-        T.adv.refused[i] = true -- (missed / not yet: asked again after a rejoin or a team reload)
+        -- (v96: only a door that says it was missed is given up on; anything else - "slow down", a lost
+        -- call - is asked again in 5 min. Door 25 is the main's 20th: one bad answer must not cost the butter.
+        -- Never "catchup": without free credits the game asks for Robux.)
+        if tostring(type(res) == "table" and (res.reason or res.text) or ""):lower():find("missed", 1, true) then T.adv.refused[i] = true end
         note(("TEAM ADVENT: door %d not opened: %s"):format(i, tostring(type(res) == "table" and (res.reason or res.text) or res)))
       end
       task.wait(1.5)
@@ -3320,7 +3350,27 @@ end
 -- "full" - the best butter is the Mooncake now, their stacks are full of Funnel Cakes - so the Derby team
 -- (Huge Star Whale, roll speed 0.6) was off on every alt and they wore the income team (roll speed 0).)
 -- Every alt wears it while the Derby pulls are on.
-function T.derbyTeamOn() return T.derbyPullOn() end
+-- (v96, Dec 24: after joining, the teams were built before the guild was known, so all five alts wore the
+-- income team - roll speed 0, x1.0 - for 15-20 min until CHURN's next look. Until it is known: yes; and
+-- the teams are looked at again when the answer changes to yes, see the loop.)
+function T.derbyTeamOn()
+  if T.derbyPullOn() then return true end
+  return T.clan.known ~= true and T.alive and G.SAB_TEAM == T and T.role == "alt" and G.SAB_TEAM_DERBYPULL ~= false and not T.dp.off
+end
+-- (v96, Dec 24: pets that share with the whole server. The main makes ~98% of the team's income and its
+-- farm / wax / glaze teams have no Boba Axolotl of their own: one alt wears it for everybody (income), one
+-- wears the Elephant (+35% wax speed for all). They keep the Star Whale and one Capybara - the user Dec 12:
+-- "huge whale + some luck or whatever makes most sense".) Off: SAB_TEAM_SOCIAL = false.
+T.SOCIAL = { FlamedYou2 = "BobaAxolotl", Lightning_God121 = "Elephant" }
+function T.socialBonus(list)
+  local want = G.SAB_TEAM_SOCIAL ~= false and T.SOCIAL[T.me]
+  if not want then return 0 end
+  local b = 0
+  for _, p in ipairs(list or {}) do
+    if type(p) == "table" and p.name == want then b = math.max(b, p.variant == "Huge" and 0.2 or p.variant == "Big" and 0.12 or 0.06) end
+  end
+  return b
+end
 function T.derbyScore(FU, list)
   local c, hc, cosmic = FU.caps(), FU.hcaps(), FU.cosmic()
   local s, soc, hk, cos = FU.stats(list)
@@ -3337,7 +3387,7 @@ function T.derbyScore(FU, list)
   end
   local money = (1 + cap("income")) * (1 + (soc.socialIncome or 0)) * (1 + math.min(s.cashGift or 0, lim("cashGiftPerMinute")) / 60)
   local rolls = (1 + cap("luck") + (s.luckyPull or 0) + (soc.socialLuck or 0)) * (1 + cap("newFind"))
-  return math.log(1 + cap("rollSpeed")) + 0.5 * math.log(money) + 0.05 * math.log(rolls)
+  return math.log(1 + cap("rollSpeed")) + 0.5 * math.log(money) + 0.05 * math.log(rolls) + T.socialBonus(list)
 end
 T.ar = { at = 0, stopAt = 0, pausedSince = nil }
 local function freeAutoRoll()
@@ -3868,64 +3918,84 @@ end
 -- (v95, the user Dec 15 11:12: "none of the alts buy any guild stuff from the shop or any guild points
 -- donated, i want all guild point saving") alts keep every Guild Point: no bank donations, no guild shop
 -- buys (XP gifts, perks), GUILD XP BUYS switched off. 11:13: "including the main it should also save".
--- Every account. Off: SAB_TEAM_GUILDSAVE = false.
+-- (v96, the user Dec 24 06:16, o_oFlame3 being Captain of the guild again: "yes u can turn off the save
+-- guild point rule") Off now; back on: SAB_TEAM_GUILDSAVE = true. Points go to the guild's upgrades only
+-- (T.guildBank below); the shop's XP gifts stay off (1150 points for ~1.3 h of play-time XP).
 function T.guildSave()
-  return G.SAB_TEAM_GUILDSAVE ~= false
+  return G.SAB_TEAM_GUILDSAVE == true
+end
+-- (v96) rewritten: Money / Wax / Glaze / Luck upgrades only. Points are donated only when the guild's level
+-- already allows the next one AND bank + our accounts' points cover it: the richest account first, only the
+-- gap. The state is read again before every point; buying needs this account to be the Captain (head). Never
+-- Islands, slots, boosts, roles, invites or anything Robux.
+T.BANK_GO = false -- (donations and upgrades can't be undone: waits for the user's yes to the plan)
+-- the next upgrade the guild's level already allows (costs / gates read live from GuildBank)
+function T.bankNext(Cn)
+  local ok, GB = pcall(require, RS.Modules.GuildBank)
+  local up = type(Cn.bank) == "table" and type(Cn.bank.up) == "table" and Cn.bank.up or {}
+  if not ok or type(GB) ~= "table" or type(GB.nextBuy) ~= "function" then return nil end
+  for _, id in ipairs(T.BANK_ORDER) do
+    local okN, n = pcall(GB.nextBuy, "up:" .. id, { up = up })
+    if okN and type(n) == "table" and not n.maxed and (tonumber(n.cost) or 0) > 0 and (tonumber(n.gate) or 99) <= (tonumber(Cn.level) or 1) then
+      return "up:" .. id, tonumber(n.cost), (tonumber(up[id]) or 0) + 1, id
+    end
+  end
 end
 function T.guildBank()
-  if T.guildSave() then return end
-  local Cn = T.clan
-  if G.SAB_TEAM_GUILDBANK == false or not Cn.inClan or type(Cn.bank) ~= "table" or os.clock() < T.bankT.at then return end
-  T.bankT.at = os.clock() + 60
-  local B = Cn.bank
-  local bank = tonumber(B.bank) or 0
-  local L = tonumber(Cn.level) or 1
-  local up = type(B.up) == "table" and B.up or {}
-  local R = RS.Remotes:FindFirstChild("ClanRequest")
-  -- the Captain: buy what the level and the bank allow
-  if B.captain == true then
-    local function buy(card, cost, what)
-      local ok, v = pcall(function() return R:InvokeServer("bankBuy", card) end)
-      local okr = ok and type(v) == "table" and v.ok
-      note(("TEAM GUILD BANK: %s for %d points - %s"):format(what, cost, okr and "bought" or ("no: " .. tostring(type(v) == "table" and (v.reason or v.text) or v))))
-      if okr then T.bankT.bought = T.bankT.bought + 1 T.clan.at = -1e9 end
-      return okr
-    end
-    -- Islands first only when the guild's members would not fit (6 players an island)
-    local isl = tonumber(up.server) or 1
-    local islands = math.min(isl, #ISLE_COSTS) + 1
-    if (tonumber(Cn.count) or 0) > islands * 6 and ISLE_COSTS[isl + 1] and (ISLE_GATES[isl + 1] or 99) <= L and bank >= ISLE_COSTS[isl + 1] then
-      if buy("up:server", ISLE_COSTS[isl + 1], ("Islands %d"):format(islands + 1)) then return end
-    end
-    for _, id in ipairs(T.BANK_ORDER) do
-      local lv = (tonumber(up[id]) or 0) + 1
-      local cost, gate = TRACK_COSTS[lv], TRACK_GATES[lv]
-      if cost and gate and gate <= L and bank >= cost then
-        if buy("up:" .. id, cost, ("Guild %s %d"):format(id, lv)) then return end
-      end
-    end
-  end
-  -- every account (the main too since v63): points into the bank while it is behind
+  if T.guildSave() or not (T.BANK_GO or G.SAB_TEAM_GUILDBANK == true) or G.SAB_TEAM_GUILDBANK == false or not T.clan.inClan or type(T.clan.bank) ~= "table" or os.clock() < T.bankT.at then return end
+  T.bankT.at = os.clock() + 15
   T.bankDonating = false
-  local need = T.bankNeed(Cn)
-  local pts = tonumber(Cn.points) or 0
-  T.bankT.msg = ("bank %d / %d for the next upgrades (guild lv%d)"):format(bank, need, L)
-  if bank < need then
-    T.bankDonating = true
-    local amt = math.min(pts, need - bank)
-    if amt >= 50 then
-      local ok, v = pcall(function() return R:InvokeServer("bankDonate", "custom", math.floor(amt)) end)
-      local okr = ok and type(v) == "table" and v.ok
-      if okr then
-        T.bankT.donated = T.bankT.donated + math.floor(amt)
-        note(("TEAM GUILD BANK: donated %d Guild Points (bank %d / %d)"):format(math.floor(amt), bank + math.floor(amt), need))
-        T.clan.at = -1e9
-      else
-        note("TEAM GUILD BANK: donation refused: " .. tostring(type(v) == "table" and (v.reason or v.text) or v))
-        T.bankT.at = os.clock() + 600
+  local R = RS.Remotes:FindFirstChild("ClanRequest")
+  local card, cost = T.bankNext(T.clan)
+  if not (R and card) then return end
+  local mine, sum, richest = tonumber(T.clan.points) or 0, tonumber(T.clan.points) or 0, true
+  for _, s in ipairs(T.peers()) do
+    if s.fresh and s.name ~= T.me then
+      local p = tonumber(s.gpts) or 0
+      if T.clan.id ~= "" and tostring(s.gid or "") == T.clan.id then
+        sum = sum + p
+        if p > mine or (p == mine and s.name < T.me) then richest = false end
       end
     end
   end
+  local bank = tonumber(T.clan.bank.bank) or 0
+  T.bankT.msg = ("bank %d + ours %d / %d for %s"):format(bank, sum, cost, card)
+  local isCap = T.clan.bank.captain == true
+  if not (isCap and bank >= cost) and not (bank < cost and bank + sum >= cost and richest and mine >= 50) then return end
+  -- everything again from a fresh answer before a point is spent
+  local ok, v = pcall(function() return R:InvokeServer("state") end)
+  local d = ok and type(v) == "table" and type(v.data) == "table" and v.data or nil
+  local B, c = d and d.bank, d and d.clan
+  if type(B) ~= "table" or type(c) ~= "table" or tostring(c.id or "") ~= T.clan.id then return end
+  T.clan.bank, T.clan.level, T.clan.points = B, tonumber(c.level) or 1, tonumber(d.points) or 0
+  local lv, id
+  card, cost, lv, id = T.bankNext(T.clan)
+  if not card then return end
+  bank = tonumber(B.bank) or 0
+  if bank >= cost then
+    if B.captain ~= true or c.myRole ~= "head" then return end
+    local k = card .. ":" .. lv
+    if T.bankT.tried == k and os.clock() < (T.bankT.triedAt or 0) + 600 then return end
+    T.bankT.tried, T.bankT.triedAt = k, os.clock()
+    local okB, r = pcall(function() return R:InvokeServer("bankBuy", card) end)
+    local good = okB and type(r) == "table" and r.ok
+    note(("TEAM GUILD BANK: Guild %s %d for %d points - %s"):format(id, lv, cost, good and "bought" or ("no: " .. tostring(type(r) == "table" and (r.reason or r.text) or r))))
+    if good then T.bankT.bought = T.bankT.bought + 1 end
+    T.clan.at = -1e9
+    return
+  end
+  local amt = math.floor(math.min(T.clan.points, cost - bank))
+  if amt < 1 or not richest or bank + sum < cost then return end
+  T.bankDonating = true
+  local okD, r = pcall(function() return R:InvokeServer("bankDonate", "custom", amt) end)
+  if okD and type(r) == "table" and r.ok then
+    T.bankT.donated = T.bankT.donated + amt
+    note(("TEAM GUILD BANK: donated %d Guild Points (bank %d / %d for %s)"):format(amt, bank + amt, cost, card))
+  else
+    note("TEAM GUILD BANK: donation refused: " .. tostring(type(r) == "table" and (r.reason or r.text) or r))
+    T.bankT.at = os.clock() + 600
+  end
+  T.clan.at = -1e9
 end
 local function guildShop()
   if T.guildSave() then
@@ -3936,6 +4006,8 @@ local function guildShop()
   local Cn = T.clan
   if not Cn.inClan or T.shopOff or os.clock() < T.g.shopAt then return end
   if T.bankDonating then return end -- (v62: the points go to the guild bank first)
+  -- (v96: the points are for the guild's upgrades - no perks from the shop with them unless asked)
+  if G.SAB_TEAM_GUILDSHOP == false or (G.SAB_TEAM_GUILDSHOP == nil and not (G.SAB and G.SAB.CFG and G.SAB.CFG.GuildXpBuy == true)) then return end
   T.g.shopAt = os.clock() + 90
   local choice = shopChoice()
   -- (v55, the user Dec 7: the alts stop buying Guild XP gifts - CHURN's GUILD XP BUYS switch (Server >
@@ -4214,7 +4286,11 @@ function T.wrapPick(rows)
     local e = SI[n]
     local rar = type(e) == "table" and e.rarity or row.rarity
     local wantIx = G.SAB and G.SAB.IX and G.SAB.IX.want and G.SAB.IX.want(n)
-    if (tonumber(row.count) or 0) > 0 and not isLimited(n) and not GOOD[k] and not T.TIER[k] and k ~= BEST
+    local glz = row.glaze ~= nil and row.glaze ~= "" and row.glaze ~= false
+    -- (v96: glazed butters can be wrapped since Dec 16 and pay no more than plain ones: never them, never a
+    -- favourite, never the last / best one the game itself marks)
+    if (tonumber(row.count) or 0) > 0 and not glz and (tonumber(row.favorites) or 0) <= 0 and not row.last and not row.best
+      and not isLimited(n) and not GOOD[k] and not T.TIER[k] and k ~= BEST
       and (not WRAP_NEVER[tostring(rar)] or (rar == "Carnival" and G.SAB_TEAM_WRAPCARNIVAL ~= false))
       and rar ~= BESTRAR and not wantIx and type(e) == "table" then
       list[#list + 1] = { name = n, count = tonumber(row.count), flakes = tonumber(row.snowflakes) or 1, last = rar == "Carnival" }
@@ -4431,6 +4507,7 @@ function T.snowTick()
   if T.role == "main" and G.SAB_TEAM_SNOWDECOR ~= false then
     local okS, ok2, st = pcall(function() return r:InvokeServer("state") end)
     local state = okS and (type(ok2) == "table" and ok2 or st) or nil
+    if type(state) == "table" and type(state.state) == "table" then state = state.state end -- (v96: the reply is { ok, state = { owned, bought } }; it was saving for decorations it owns)
     local did, dit = T.decorPick(flakes, now, state)
     if did then
       local okB, res = pcall(function() return r:InvokeServer("buy", did, 1) end)
@@ -4450,7 +4527,9 @@ function T.snowTick()
   id, it = T.snowPlan(T.role, flakes, now, T.me)
   if not id then T.snow.msg = flakes .. " Snowflakes, " .. tostring(it or "saving") return false end
   local rw = type(it.reward) == "table" and it.reward or {}
-  if (rw.kind == "potion" or tostring(id):find("^Potion")) and (tonumber(LP:GetAttribute("DailyBoostEndsAt")) or 0) > now + 30 then
+  -- (v96: a bought potion may land in the saved boosts and not run at once: none while one is saved)
+  if (rw.kind == "potion" or tostring(id):find("^Potion")) and ((tonumber(LP:GetAttribute("DailyBoostEndsAt")) or 0) > now + 30
+    or tostring(LP:GetAttribute("SavedBoosts") or ""):find("potion:", 1, true)) then
     T.snow.msg = flakes .. " Snowflakes - a cash potion is running, the next one after it"
     return false
   end
@@ -4463,6 +4542,121 @@ function T.snowTick()
     T.snow.at = os.clock() + 600
   end
   return true
+end
+
+---------------------------------------------------------------- Christmas Patch / Update 11 rewards (v96)
+-- (the user Dec 24: "update it so that all of the updated stuff is included".) Free things only:
+--  - extra presents -> dice rolls + Gingerbread: PresentAction "convert" while PresentsExtras > 0
+--  - presents (from Dec 25 19:00 UTC, PresentConfig.openAt): PresentAction "openAll"
+--  - wrapping milestones (50 2x wax, 150 Snow Day, 300 free Huge Reindeer): WrappingAction "start", id for
+--    the ids in the WrapReady attribute; the 2x wax waits until the stations are busy
+--  - Santa's Dice Board: DiceAction "roll" while tickets are left. NEVER DiceAction "buy" (Robux).
+-- The main keeps its rolls and presents (their cash is minutes of its income, which grows as the stack fills
+-- with the new butter) until T.XMAS_MAIN_AT, Jan 2 06:00 UTC - a day before presents open by themselves.
+-- Off: SAB_TEAM_XMAS11 = false; the main at once: SAB_TEAM_XMAS_MAINNOW = true.
+T.x11 = { at = 0, msg = "", rolls = 0, dieFails = 0, wait = {} }
+T.XMAS_MAIN_AT = 1798869600
+local DiceCfg, PresCfg
+pcall(function() DiceCfg = require(RS.Modules.DiceConfig) end)
+pcall(function() PresCfg = require(RS.Modules.PresentConfig) end)
+local function x11Call(name, ...)
+  local r = RS.Remotes:FindFirstChild(name)
+  if not r then return false, nil end
+  local a = table.pack(...)
+  local ok, res = pcall(function() return r:InvokeServer(table.unpack(a, 1, a.n)) end)
+  return ok and type(res) == "table" and res.ok == true, res
+end
+local function x11Text(res) return tostring(type(res) == "table" and (res.text or res.reason) or res) end
+function T.x11Tick()
+  local X = T.x11
+  if G.SAB_TEAM_XMAS11 == false or os.clock() < X.at then return false end
+  X.at = os.clock() + 60
+  local now = workspace:GetServerTimeNow()
+  local mine = T.role ~= "main" or G.SAB_TEAM_XMAS_MAINNOW == true or now >= T.XMAS_MAIN_AT
+  local function may(k) return os.clock() >= (X.wait[k] or 0) end
+  if (tonumber(LP:GetAttribute("PresentsExtras")) or 0) > 0 and may("convert") then
+    local ok, res = x11Call("PresentAction", "convert")
+    X.wait.convert = os.clock() + (ok and 60 or 900)
+    note("TEAM PRESENTS: extra presents " .. (ok and "turned into dice rolls: " or "not converted: ") .. x11Text(res))
+    task.wait(1.2)
+  end
+  if mine and PresCfg and now >= (tonumber(PresCfg.openAt) or math.huge) and now < (tonumber(PresCfg.endsAt) or 0) and may("open") then
+    local ok, res = x11Call("PresentAction", "openAll")
+    X.wait.open = os.clock() + 3600
+    if ok then note("TEAM PRESENTS: opened " .. tostring(type(res.result) == "table" and res.result.count or "all") .. " present(s)") end
+    task.wait(1.2)
+  end
+  for id in tostring(LP:GetAttribute("WrapReady") or ""):gmatch("[%w_]+") do
+    local go = may("wrap" .. id)
+    if id == "FasterWax" and freeStations() > 0 then go = false end -- (2x wax for 30 min: worth it with full stations)
+    if (id == "FasterWax" and (tonumber(LP:GetAttribute("WrapFastWaxEnds")) or 0) > now)
+      or (id == "SnowDay" and (tonumber(LP:GetAttribute("WrapSnowDayEnds")) or 0) > now) then go = false end
+    if go then
+      local ok, res = x11Call("WrappingAction", "start", id)
+      X.wait["wrap" .. id] = os.clock() + 900
+      note("TEAM WRAP REWARD: " .. id .. (ok and " started" or " asked") .. ": " .. x11Text(res))
+      task.wait(1.2)
+    end
+  end
+  if mine and DiceCfg and now < (tonumber(DiceCfg.endsAt) or 0) and may("dice") and (tonumber(LP:GetAttribute(DiceCfg.ticketAttribute or "DiceTickets")) or 0) > 0 then
+   X.wait.dice = os.clock() + 45
+   task.spawn(function() -- (beside the loop: up to 20 s of rolls)
+    local n = 0
+    while T.alive and n < 5 and (tonumber(LP:GetAttribute(DiceCfg.ticketAttribute or "DiceTickets")) or 0) > 0 do
+      local ok, res = x11Call("DiceAction", "roll")
+      if not ok then
+        X.dieFails = X.dieFails + 1
+        X.wait.dice = os.clock() + math.min(3600, 300 * X.dieFails)
+        note("TEAM DICE: roll refused: " .. x11Text(res))
+        break
+      end
+      n = n + 1
+      X.rolls = X.rolls + 1
+      X.dieFails = 0
+      task.wait(4)
+    end
+    if n > 0 then note(("TEAM DICE: %d free roll(s) on Santa's board, %s left"):format(n, tostring(LP:GetAttribute(DiceCfg.ticketAttribute or "DiceTickets")))) end
+   end)
+  end
+  X.msg = ("dice %s, presents %s"):format(tostring(LP:GetAttribute("DiceTickets") or 0), mine and "opened when out" or "kept until Jan 1")
+  return true
+end
+
+-- Saved boosts (Update 11: "Save your boosts and use them later!"; BoostBag, attribute SavedBoosts =
+-- "potion:15:2=1,luck:60=1"; UseBoost id, count you have). Potions, Lucky Pulls and Speedy Wax from the daily
+-- reward and the pass land there and nothing used them. One at a time, free ones only:
+--  - a cash potion while sitting at the campfire event (it multiplies the fire's +250-300% too)
+--  - Lucky Pulls while rolling, away from the fire;  Speedy Wax / Golden Glaze with 8+ waxes on
+-- Off: SAB_TEAM_BOOSTS = false.
+T.bst = { at = 0, wait = {}, used = 0 }
+function T.savedBoosts()
+  local o = {}
+  for id, n in tostring(LP:GetAttribute("SavedBoosts") or ""):gmatch("([%w:%.]+)=(%d+)") do o[#o + 1] = { id = id, n = tonumber(n), kind = id:match("^%a+") } end
+  return o
+end
+function T.boostPick(now)
+  local SAB = G.SAB
+  local seat = T.campFirst and SAB and SAB.CF and SAB.CF.seat and SAB.CF.seat() and true or false
+  local waxing = tonumber(LP:GetAttribute("WaxingCount")) or 0
+  local ends = { potion = "DailyBoostEndsAt", luck = "GuildPerkLuck", wax = "GuildPerkWax", glaze = "GuildPerkGlaze" }
+  for _, b in ipairs(T.savedBoosts()) do
+    local go = false
+    if b.kind == "potion" then go = seat
+    elseif b.kind == "luck" then go = not T.campFirst and SAB ~= nil and SAB.S.running == true
+    elseif b.kind == "wax" or b.kind == "glaze" then go = waxing >= 8 end
+    if go and ends[b.kind] and (tonumber(LP:GetAttribute(ends[b.kind])) or 0) <= now and os.clock() >= (T.bst.wait[b.kind] or 0) then return b end
+  end
+end
+function T.boostTick()
+  if G.SAB_TEAM_BOOSTS == false or os.clock() < T.bst.at then return false end
+  T.bst.at = os.clock() + 10
+  local b = T.boostPick(workspace:GetServerTimeNow())
+  if not b then return false end
+  T.bst.wait[b.kind] = os.clock() + 60
+  local ok, res = x11Call("UseBoost", b.id, b.n)
+  if ok then T.bst.used = T.bst.used + 1 else T.bst.wait[b.kind] = os.clock() + 600 end
+  note("TEAM BOOST: " .. b.id .. (ok and " used: " or " refused: ") .. x11Text(res))
+  return ok
 end
 
 ---------------------------------------------------------------- lighter alts, guild calls with "Help all"
@@ -4483,6 +4677,22 @@ function T.fpsTick()
   local SAB = G.SAB
   if G.SAB_TEAM_ALTFPS == false or not (SAB and SAB.PF and SAB.PF.cap) then return false end
   if SAB.CFG.FpsCap ~= T.FPS then pcall(SAB.PF.cap, T.FPS) note(("TEAM: %d FPS cap"):format(T.FPS)) return true end
+  -- (v96, Dec 24: right after loading all six ran at 53-60 FPS for minutes with the cap set to 15 - the
+  -- executor had dropped it and only the setting was looked at. Now the real rate is: two readings well
+  -- above the cap and it is set again.)
+  local fps = tonumber(SAB.PF.fps) or 0
+  if fps > T.FPS * 1.4 then
+    T.fpsHi = (T.fpsHi or 0) + 1
+    if T.fpsHi >= 2 then
+      T.fpsHi = 0
+      T.fpsAgain = (T.fpsAgain or 0) + 1
+      pcall(SAB.PF.cap, T.FPS)
+      if T.fpsAgain <= 3 or T.fpsAgain % 50 == 0 then note(("TEAM: running at %d FPS - the %d cap set again (%d)"):format(math.floor(fps), T.FPS, T.fpsAgain)) end
+      return true
+    end
+  else
+    T.fpsHi = 0
+  end
   return false
 end
 -- (v84, the user Dec 14 02:19: "set ghost mode for like everything, not just helps only ... for all
@@ -4663,7 +4873,12 @@ function T.stripAll()
   if G.SAB_TEAM_STRIP == false then return false end
   T.strip.on = true
   for _, root in ipairs({ workspace, game:GetService("Lighting"), game:GetService("SoundService"), RS }) do
-    for _, d in ipairs(root:GetDescendants()) do T.stripOne(d) end
+    -- (v96: in slices of 3 ms - ~150k instances in one go was a long frame on six clients at the same moment)
+    local t0 = os.clock()
+    for i, d in ipairs(root:GetDescendants()) do
+      T.stripOne(d)
+      if i % 200 == 0 and os.clock() - t0 > 0.003 then task.wait() t0 = os.clock() end
+    end
   end
   local L = game:GetService("Lighting")
   pcall(function() L.GlobalShadows = false end)
@@ -5218,6 +5433,11 @@ task.spawn(function()
       pcall(passState)
       T.stepName = "clanState"
       pcall(clanState)
+      if T.role == "alt" and T.clan.known then
+        local on = T.derbyTeamOn()
+        if on and T.dtWas == false and SAB.FU then SAB.FU.lastBuild = 0 end
+        T.dtWas = on
+      end
       T.stepName = "claimRanks"
       pcall(claimRanks)
       T.stepName = "upgrades"
@@ -5300,6 +5520,12 @@ task.spawn(function()
         local okW, errW = pcall(T.wrapTick)
         if not okW then note("TEAM WRAP error: " .. tostring(errW)) end
       end
+      T.stepName = "T.boostTick"
+      local okBo, errBo = pcall(T.boostTick)
+      if not okBo then note("TEAM BOOST error: " .. tostring(errBo)) end
+      T.stepName = "T.x11Tick"
+      local okX, errX = pcall(T.x11Tick)
+      if not okX then note("TEAM XMAS error: " .. tostring(errX)) end
       T.stepName = "T.adventTick"
       local okA, errA = pcall(T.adventTick)
       if not okA then note("TEAM ADVENT error: " .. tostring(errA)) end

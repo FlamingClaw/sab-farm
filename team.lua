@@ -528,6 +528,7 @@ local function clanState()
   Cn.derbyMine = dd and tonumber(dd.mine) or Cn.derbyMine
   -- (v59) the guild's butter asks ({ nextAt, points, rows = { id, u, n, b, here, mine, left } })
   Cn.asks = type(d.asks) == "table" and d.asks or Cn.asks
+  Cn.card = type(d.gw) == "table" and type(d.gw.card) == "table" and d.gw.card or nil -- (last week's Derby result, not looked at yet)
   Cn.gpoints = tonumber(d.points) or Cn.gpoints
   -- (v62) the guild's level and bank (GuildBank: up = { money = n, ... }, bank = points, captain)
   Cn.level = clan and tonumber(clan.level) or Cn.level
@@ -4256,6 +4257,14 @@ function T.elfTick()
     end
   end
   T.elf.msg = ("elf jobs %d/%d%s"):format(done, #(st.jobs or {}), T.elf.cur and (" - " .. tostring(T.elf.cur.title) .. " " .. T.elf.cur.left .. " left") or "")
+  -- (the three daily jobs, 20 Snowflakes each, new at 00:00 UTC: pulls, buys and waxes count by themselves)
+  if type(st.daily) == "table" and type(st.daily.jobs) == "table" then
+    local dn, open = 0, {}
+    for _, j in ipairs(st.daily.jobs) do
+      if j.done then dn = dn + 1 else open[#open + 1] = ("%s %s/%s"):format(tostring(j.title), tostring(j.progress), tostring(j.goal)) end
+    end
+    T.elf.msg = ("%s, today %d/%d%s"):format(T.elf.msg, dn, #st.daily.jobs, #open > 0 and (" (" .. table.concat(open, ", ") .. ")") or "")
+  end
   if (st.finished or done >= #(st.jobs or {})) and not st.picked and type(st.decor) == "table" and st.decor[1] and LP:GetAttribute("ElfJobsReady") == true then
     local okP = pcall(function() return r:InvokeServer("pick", st.decor[1]) end)
     if okP then note("TEAM ELF JOBS: all done - picked " .. tostring(st.decor[1])) end
@@ -4579,6 +4588,42 @@ end
 -- Off: SAB_TEAM_XMAS11 = false; the main keeps its rolls and presents until T.XMAS_MAIN_AT (Jan 2 06:00 UTC,
 -- its income grows as the stack fills): SAB_TEAM_XMAS_MAINNOW = false.
 T.x11 = { at = 0, msg = "", rolls = 0, dieFails = 0, wait = {} }
+-- "Derby Complete!" / "Week Complete!" cards: the game shows them only while its MainGui is on, and T.hudTick
+-- keeps that off on the alts, so nobody ever pressed "Collect!" there (Dec 24: two alts still had week 2971's).
+-- The same requests the button sends: "gw","seen" and "weekCard" + "cardSeen", week. Off: SAB_TEAM_WEEKCARD = false.
+T.wc = { at = 0, tries = 0, n = 0 }
+function T.cardTick()
+  local mg = LP:FindFirstChild("PlayerGui") and LP.PlayerGui:FindFirstChild("MainGui")
+  if G.SAB_TEAM_WEEKCARD == false or os.clock() < T.wc.at or not T.clan.inClan or not mg or mg.Enabled ~= false then return false end
+  T.wc.at = os.clock() + 60
+  local R = RS.Remotes:FindFirstChild("ClanRequest")
+  if not R then return false end
+  local function ask(...)
+    local a = table.pack(...)
+    local ok, v = pcall(function() return R:InvokeServer(table.unpack(a, 1, a.n)) end)
+    return ok and type(v) == "table" and v.ok == true, type(v) == "table" and v.data or nil
+  end
+  local c = T.clan.card
+  if c and T.wc.tries < 5 then
+    T.wc.tries = T.wc.tries + 1
+    local before = tonumber(T.clan.points) or 0
+    local ok = ask("gw", "seen")
+    if ok then T.wc.n = T.wc.n + 1 T.clan.card = nil end
+    task.wait(1)
+    T.refreshClan()
+    note(("TEAM GUILD: Derby result of week %s collected: %s (Guild Points %d -> %d)"):format(tostring(c.week), ok and "ok" or "refused", before, tonumber(T.clan.points) or 0))
+    return true
+  end
+  if not T.wc.week then
+    T.wc.week = true
+    local ok, d = ask("weekCard")
+    if ok and type(d) == "table" and d.week then
+      task.wait(0.5)
+      note("TEAM GUILD: Weekly Cash card of week " .. tostring(d.week) .. " collected: " .. (ask("cardSeen", d.week) and "ok" or "refused"))
+    end
+  end
+  return false
+end
 T.XMAS_MAIN_AT = 1798869600
 local DiceCfg, PresCfg
 pcall(function() DiceCfg = require(RS.Modules.DiceConfig) end)
@@ -4616,7 +4661,13 @@ function T.x11Tick()
   end
   for id in tostring(LP:GetAttribute("WrapReady") or ""):gmatch("[%w_]+") do
     local go = may("wrap" .. id)
-    if id == "FasterWax" and freeStations() > 0 then go = false end -- (2x wax for 30 min: worth it with full stations)
+    -- (2x wax for 30 min: worth it with many waxes on. Never "all 24 busy": best-only alts run 7-16 waxes, all five had
+    -- it waiting (Dec 24). From SAB_TEAM_FASTWAXMIN (14) waxes on, or in the event's last two days with any.)
+    if id == "FasterWax" then
+      local wx, least = tonumber(LP:GetAttribute("WaxingCount")) or 0, tonumber(G.SAB_TEAM_FASTWAXMIN) or 14
+      if now >= (tonumber(WrapCfg and WrapCfg.endsAt) or 1799020800) - 172800 then least = math.min(least, 4) end
+      if wx < least and freeStations() > 0 then go = false end
+    end
     if (id == "FasterWax" and (tonumber(LP:GetAttribute("WrapFastWaxEnds")) or 0) > now)
       or (id == "SnowDay" and (tonumber(LP:GetAttribute("WrapSnowDayEnds")) or 0) > now) then go = false end
     if go then
@@ -5533,6 +5584,8 @@ task.spawn(function()
       T.stepName = "T.guildBank"
       local okBk, errBk = pcall(T.guildBank)
       if not okBk then note("TEAM GUILD BANK error: " .. tostring(errBk)) end
+      T.stepName = "T.cardTick"
+      pcall(T.cardTick)
       T.stepName = "guildShop"
       pcall(guildShop)
       T.stepName = "guildJoin"

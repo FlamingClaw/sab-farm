@@ -3876,7 +3876,12 @@ end
 function IX.rulesNow() -- the game's Auto Roll choices for what is wanted right now
     local bt, cr = {}, {}
     for k, n in pairs(IX.roll or {}) do if IX.want(k) then bt[n] = true end end
-    for n, e in pairs((IX.ci and type(IX.ci.crates) == "table") and IX.ci.crates or {}) do
+    -- on a campfire log nobody can walk to the crate stand: a crate landing there stops the Auto Roll until the
+    -- fire is out (Dec 24: 7:00:18 to 7:08, every hour). So crates are rolled past while seated; the best butter
+    -- still stops it. Off: getgenv().SAB_CAMP_CRATES = true.
+    local g = type(getgenv) == "function" and getgenv() or _G
+    local seated = CFG.Campfire and next(bt) ~= nil and g.SAB_CAMP_CRATES ~= true and CF.seat() ~= nil
+    for n, e in pairs((not seated and IX.ci and type(IX.ci.crates) == "table") and IX.ci.crates or {}) do
         if CR.wanted(n) or (type(e) == "table" and type(e.title) == "string" and CR.wanted(e.title)) then cr[n] = true end
     end
     if not next(bt) and not next(cr) then return nil end

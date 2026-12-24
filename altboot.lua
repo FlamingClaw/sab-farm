@@ -56,6 +56,8 @@ local function load(file, minSize) -- -> the compiled file, or nil
   return f
 end
 task.wait((ORDER[LP.Name] or 6) * STEP)
+-- (the autoexec folder also has the bridge's own file: it gets a moment to come up, so it is not loaded twice)
+do local t0 = os.clock() while not (G.SAB_BRIDGE and G.SAB_BRIDGE.alive) and os.clock() - t0 < 12 do task.wait(0.5) end end
 REF = findRef()
 if not (G.SAB_BRIDGE and G.SAB_BRIDGE.alive) then local f = load("bridge.lua", 5000) if f then task.spawn(f) end end
 local function alive() return G.SAB and G.SAB.CFG and G.SAB.S and G.SAB.S.alive ~= false end

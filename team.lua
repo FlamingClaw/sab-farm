@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 97 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 98 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -3928,26 +3928,47 @@ end
 -- already allows the next one AND bank + our accounts' points cover it: the richest account first, only the
 -- gap. The state is read again before every point; buying needs this account to be the Captain (head). Never
 -- Islands, slots, boosts, roles, invites or anything Robux.
-T.BANK_GO = false -- (donations and upgrades can't be undone: waits for the user's yes to the plan)
--- the next upgrade the guild's level already allows (costs / gates read live from GuildBank)
-function T.bankNext(Cn)
+T.BANK_GO = true -- (the user Dec 24 06:47: "you can do the guild upgrades")
+-- (v98, the user Dec 24 06:47: "set up a whole plan, like first this is being bought, then that ... a whole
+-- future layout ... in terms of how much it costs and how effective and useful") The buying order, best value
+-- per point first (worked out Dec 24 from the game's code):
+--   Money +2 points of guild income, for everyone: ~+1.75% of all cash a level
+--   Wax   +2% wax speed: a new tier's stack fills that much sooner, and more glaze rolls after it
+--   Glaze +1% Golden a finish: ~3.5% more glazes with the glaze team (27.6% -> 28.6%)
+--   Luck  the accounts have ~15 luck rolls a pull: level 2 adds 0.025, ~0.2% more finds - last
+-- Not in it: member / Vice slots (11 of 20 members), Islands (the user's rule), 30-minute boosts (1500 each),
+-- XP gifts (1.7 XP a point; an hour of the six being online is ~1440 XP).
+-- A step whose level is not reached yet is saved for; a later one only goes first when both are covered.
+T.BANK_PLAN = { "glaze:2", "money:3", "wax:3", "glaze:3", "money:4", "wax:4", "glaze:4", "money:5", "wax:5", "luck:2", "luck:3", "glaze:5", "luck:4", "luck:5" }
+function T.bankNext(Cn, pool)
   local ok, GB = pcall(require, RS.Modules.GuildBank)
   local up = type(Cn.bank) == "table" and type(Cn.bank.up) == "table" and Cn.bank.up or {}
   if not ok or type(GB) ~= "table" or type(GB.nextBuy) ~= "function" then return nil end
-  for _, id in ipairs(T.BANK_ORDER) do
-    local okN, n = pcall(GB.nextBuy, "up:" .. id, { up = up })
-    if okN and type(n) == "table" and not n.maxed and (tonumber(n.cost) or 0) > 0 and (tonumber(n.gate) or 99) <= (tonumber(Cn.level) or 1) then
-      return "up:" .. id, tonumber(n.cost), (tonumber(up[id]) or 0) + 1, id
+  local reserve, waits = 0, nil
+  for _, step in ipairs(T.BANK_PLAN) do
+    local id, lv = step:match("^(%a+):(%d+)$")
+    lv = tonumber(lv)
+    local have = tonumber(up[id]) or 0
+    if have < lv then
+      local okN, n = pcall(GB.nextBuy, "up:" .. id, { up = up })
+      if okN and type(n) == "table" and not n.maxed and (tonumber(n.cost) or 0) > 0 and have + 1 == lv then
+        local cost, gate = tonumber(n.cost), tonumber(n.gate) or 99
+        if gate > (tonumber(Cn.level) or 1) then
+          reserve = reserve + cost
+          waits = waits or ("%s %d (%d) at guild level %d"):format(id, lv, cost, gate)
+        elseif reserve == 0 or (tonumber(pool) or 0) >= reserve + cost then
+          return "up:" .. id, cost, lv, id
+        end
+      end
     end
   end
+  return nil, waits
 end
 function T.guildBank()
   if T.guildSave() or not (T.BANK_GO or G.SAB_TEAM_GUILDBANK == true) or G.SAB_TEAM_GUILDBANK == false or not T.clan.inClan or type(T.clan.bank) ~= "table" or os.clock() < T.bankT.at then return end
   T.bankT.at = os.clock() + 15
   T.bankDonating = false
   local R = RS.Remotes:FindFirstChild("ClanRequest")
-  local card, cost = T.bankNext(T.clan)
-  if not (R and card) then return end
   local mine, sum, richest = tonumber(T.clan.points) or 0, tonumber(T.clan.points) or 0, true
   for _, s in ipairs(T.peers()) do
     if s.fresh and s.name ~= T.me then
@@ -3959,6 +3980,8 @@ function T.guildBank()
     end
   end
   local bank = tonumber(T.clan.bank.bank) or 0
+  local card, cost = T.bankNext(T.clan, bank + sum)
+  if not (R and card) then T.bankT.msg = ("bank %d + ours %d, saving for %s"):format(bank, sum, tostring(cost or "nothing more")) return end
   T.bankT.msg = ("bank %d + ours %d / %d for %s"):format(bank, sum, cost, card)
   local isCap = T.clan.bank.captain == true
   if not (isCap and bank >= cost) and not (bank < cost and bank + sum >= cost and richest and mine >= 50) then return end
@@ -3969,7 +3992,7 @@ function T.guildBank()
   if type(B) ~= "table" or type(c) ~= "table" or tostring(c.id or "") ~= T.clan.id then return end
   T.clan.bank, T.clan.level, T.clan.points = B, tonumber(c.level) or 1, tonumber(d.points) or 0
   local lv, id
-  card, cost, lv, id = T.bankNext(T.clan)
+  card, cost, lv, id = T.bankNext(T.clan, (tonumber(B.bank) or 0) + sum)
   if not card then return end
   bank = tonumber(B.bank) or 0
   if bank >= cost then
@@ -4551,9 +4574,9 @@ end
 --  - wrapping milestones (50 2x wax, 150 Snow Day, 300 free Huge Reindeer): WrappingAction "start", id for
 --    the ids in the WrapReady attribute; the 2x wax waits until the stations are busy
 --  - Santa's Dice Board: DiceAction "roll" while tickets are left. NEVER DiceAction "buy" (Robux).
--- The main keeps its rolls and presents (their cash is minutes of its income, which grows as the stack fills
--- with the new butter) until T.XMAS_MAIN_AT, Jan 2 06:00 UTC - a day before presents open by themselves.
--- Off: SAB_TEAM_XMAS11 = false; the main at once: SAB_TEAM_XMAS_MAINNOW = true.
+-- (v98, the user Dec 24 06:47: "why hasn't the main used up all its dice") the main plays its own at once too.
+-- Off: SAB_TEAM_XMAS11 = false; the main keeps its rolls and presents until T.XMAS_MAIN_AT (Jan 2 06:00 UTC,
+-- its income grows as the stack fills): SAB_TEAM_XMAS_MAINNOW = false.
 T.x11 = { at = 0, msg = "", rolls = 0, dieFails = 0, wait = {} }
 T.XMAS_MAIN_AT = 1798869600
 local DiceCfg, PresCfg
@@ -4576,7 +4599,7 @@ function T.x11Tick()
   if G.SAB_TEAM_XMAS11 == false or os.clock() < X.at then return false end
   X.at = os.clock() + 60
   local now = workspace:GetServerTimeNow()
-  local mine = T.role ~= "main" or G.SAB_TEAM_XMAS_MAINNOW == true or now >= T.XMAS_MAIN_AT
+  local mine = T.role ~= "main" or G.SAB_TEAM_XMAS_MAINNOW ~= false or now >= T.XMAS_MAIN_AT
   local function may(k) return os.clock() >= (X.wait[k] or 0) end
   if (tonumber(LP:GetAttribute("PresentsExtras")) or 0) > 0 and may("convert") then
     local ok, res = x11Call("PresentAction", "convert")
@@ -4622,7 +4645,7 @@ function T.x11Tick()
     if n > 0 then note(("TEAM DICE: %d free roll(s) on Santa's board, %s left"):format(n, tostring(LP:GetAttribute(DiceCfg.ticketAttribute or "DiceTickets")))) end
    end)
   end
-  X.msg = ("dice %s, presents %s"):format(tostring(LP:GetAttribute("DiceTickets") or 0), mine and "opened when out" or "kept until Jan 1")
+  X.msg = ("dice %s, presents %s"):format(tostring(LP:GetAttribute("DiceTickets") or 0), mine and "opened when out" or "kept")
   return true
 end
 

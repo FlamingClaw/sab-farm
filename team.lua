@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 107 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 108 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1443,7 +1443,7 @@ function T.holdPullStep()
   local SAB = G.SAB
   if not (SAB and SAB.S and SAB.S.running) or SAB.S.busy then return false end
   if os.clock() < T.dp.nextAt then return false end
-  T.derbyPull()
+  T.derbyPull(true)
   T.hu.pulls = T.hu.pulls + 1
   return true
 end
@@ -3388,7 +3388,7 @@ function T.rollWanted()
   end
   return nil
 end
-function T.derbyPull()
+function T.derbyPull(holding) -- holding: the hold-and-roll loop pulls with a kept butter in hand on purpose
   local SAB = G.SAB
   local QX = SAB.QX
   local fast = G.SAB_TEAM_FASTPULL ~= false
@@ -3401,7 +3401,8 @@ function T.derbyPull()
   if not p.Enabled then T.dp.nextAt = os.clock() + 0.1 return end -- the last roll is still landing
   if fast then -- (looked at again: this may be up to 0.8 s after CHURN asked)
     local held = LP:GetAttribute("SquishyEquipped")
-    if (held and held ~= "") or not SAB.S.running or T.tr.active or T.rollWanted() then return end
+    -- (Dec 25: v101's look at the hands also stopped T.holdPullStep: alts with every station busy stood still)
+    if (held and held ~= "" and not holding) or not SAB.S.running or T.tr.active or T.rollWanted() then return end
   end
   local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
   if not hrp then return end
@@ -5341,6 +5342,13 @@ T.STRIP_CLS = { Sound = true, ParticleEmitter = true, Beam = true, Trail = true,
   MeshPart = true, BillboardGui = true, SurfaceGui = true }
 local STRIP_OFF = { ParticleEmitter = true, Beam = true, Trail = true, Fire = true, Smoke = true, Sparkles = true,
   PointLight = true, SpotLight = true, SurfaceLight = true }
+-- (Dec 25: muted sounds still kept their audio loaded, ~20 MB a client. The id is taken off; the game's own
+-- lazily loaded songs and the admin show, which wait for a song to end, keep theirs. Off: SAB_TEAM_SNDFREE = false.)
+function T.sndFree(d)
+  pcall(function()
+    if d.SoundId ~= "" and d:GetAttribute("LazySoundId") == nil and not d:FindFirstAncestor("AdminShow") then d.SoundId = "" T.strip.freed = (T.strip.freed or 0) + 1 end
+  end)
+end
 function T.stripOne(d)
   local ok = pcall(function()
     local cn = d.ClassName
@@ -5348,6 +5356,7 @@ function T.stripOne(d)
       T.strip.snd[d] = true -- (the 20 s sweep looks at these only)
       if d.Volume ~= 0 then d.Volume = 0 end
       if d.IsPlaying then d:Stop() T.strip.sounds = T.strip.sounds + 1 end
+      if G.SAB_TEAM_SNDFREE ~= false then T.sndFree(d) end
     elseif STRIP_OFF[cn] then
       if d.Enabled then d.Enabled = false T.strip.n = T.strip.n + 1 end
     elseif cn == "Decal" or cn == "Texture" then
@@ -5408,6 +5417,84 @@ function T.stripTick()
     if d.Parent == nil then T.strip.snd[d] = nil
     elseif d.IsPlaying or d.Volume ~= 0 then T.stripOne(d) end
   end
+  return true
+end
+-- (Dec 25) THE MEMORY LEAK, found: the game's prompt pop-up (ReplicatedStorage.Packages.ExpressivePrompts, on
+-- the Seam UI library) keeps something of every prompt it ever showed: a destroyed scope stays in the list
+-- of its root scope, and ~14 emptied Troves stay in the lists of the shared Config values - ~8 KB a prompt.
+-- An alt pulling its lever by hand sees 80-140 prompts a minute (~40 MB an hour), the main ~10. So:
+--  - every account, once a minute: the dead entries are taken out of those lists (live ones are not touched);
+--  - alts with 3D off: the pop-up is not built at all (its listener is paused, ~20 ms/s of script time less);
+--    prompts themselves work as before. It comes back when 3D is on.
+-- Off: getgenv().SAB_TEAM_PROMPTFIX = false (all of it), SAB_TEAM_PROMPTUI = true (pop-ups stay on alts).
+T.pf = { at = 0, scopes = 0, troves = 0, ms = 0, off = false }
+local function isTrove(o) return type(o) == "table" and rawget(o, "_cleaning") ~= nil and type(rawget(o, "_objects")) == "table" end
+function T.pfDeadScope(o) return type(o) == "table" and rawget(o, "InnerScope") ~= nil and rawget(o, "Trove") == nil end
+function T.pfDeadTrove(o) return isTrove(o) and rawget(o, "_cleaning") == false and next(rawget(o, "_objects")) == nil end
+function T.pfSweep(trove, dead) -- takes the dead entries out of one Trove's list, in place; returns how many
+  if not isTrove(trove) or rawget(trove, "_cleaning") then return 0 end
+  local objs = rawget(trove, "_objects")
+  local n, w = #objs, 0
+  for i = 1, n do
+    local e = objs[i]
+    if not (type(e) == "table" and dead(e[1])) then
+      w = w + 1
+      if w ~= i then objs[w] = e end
+    end
+  end
+  for i = n, w + 1, -1 do objs[i] = nil end
+  return n - w
+end
+function T.pfFind() -- the root scope's list and the Config values' lists
+  if T.pf.root then return true end
+  if T.pf.tries and T.pf.tries >= 5 then return false end
+  T.pf.tries = (T.pf.tries or 0) + 1
+  local getups = debug and (debug.getupvalues or getupvalues)
+  if type(getups) ~= "function" then return false end
+  local ok, EP = pcall(function() return require(RS.Packages.ExpressivePrompts) end)
+  if not (ok and type(EP) == "table" and type(EP.Init) == "function" and type(EP.Config) == "table") then return false end
+  local okU, ups = pcall(getups, EP.Init)
+  local root
+  for _, u in pairs(okU and ups or {}) do
+    if type(u) == "table" and rawget(u, "InnerScope") ~= nil and isTrove(rawget(u, "Trove")) then root = rawget(u, "Trove") end
+  end
+  if not root then return false end
+  local vals = {}
+  for _, v in pairs(EP.Config) do
+    local f = type(v) == "table" and rawget(v, "Destroy")
+    if type(f) == "function" then
+      local okV, uv = pcall(getups, f)
+      for _, u in pairs(okV and uv or {}) do if isTrove(u) then vals[#vals + 1] = u end end
+    end
+  end
+  T.pf.root, T.pf.vals = root, vals
+  return true
+end
+function T.pfListener(off) -- the pop-up's own PromptShown listener, paused or running
+  if type(getconnections) ~= "function" then return 0 end
+  local n = 0
+  local ok, cs = pcall(function() return getconnections(game:GetService("ProximityPromptService").PromptShown) end)
+  for _, c in ipairs(ok and cs or {}) do
+    local okS, src = pcall(function() return debug.info(c.Function, "s") end)
+    if okS and type(src) == "string" and src:find("ExpressivePrompts", 1, true) and (c.Enabled == false) ~= off then
+      if pcall(function() if off then c:Disable() else c:Enable() end end) then n = n + 1 end
+    end
+  end
+  return n
+end
+function T.promptTick()
+  if os.clock() < T.pf.at then return false end
+  T.pf.at = os.clock() + 60
+  local SAB = G.SAB
+  local on = G.SAB_TEAM_PROMPTFIX ~= false
+  local hide = on and T.role == "alt" and G.SAB_TEAM_PROMPTUI ~= true and SAB and SAB.CFG and SAB.CFG.NoRender == true or false
+  if T.pfListener(hide) > 0 then note(hide and "TEAM: prompt pop-ups off on this alt (3D is off)" or "TEAM: prompt pop-ups back on") end
+  T.pf.off = hide
+  if not on or not T.pfFind() then return false end
+  local t0 = os.clock()
+  local a, b = T.pfSweep(T.pf.root, T.pfDeadScope), 0
+  for _, tr in ipairs(T.pf.vals) do b = b + T.pfSweep(tr, T.pfDeadTrove) end
+  T.pf.scopes, T.pf.troves, T.pf.ms = T.pf.scopes + a, T.pf.troves + b, (os.clock() - t0) * 1000
   return true
 end
 function T.hudTick()
@@ -6472,6 +6559,9 @@ task.spawn(function()
       T.stepName = "T.stripTick"
       local okSt, errSt = pcall(T.stripTick)
       if not okSt then note("TEAM STRIP error: " .. tostring(errSt)) end
+      T.stepName = "T.promptTick"
+      local okPf, errPf = pcall(T.promptTick)
+      if not okPf then note("TEAM PROMPT LEAK error: " .. tostring(errPf)) end
       T.stepName = "T.hudTick"
       pcall(T.hudTick)
       pcall(T.callHooks)

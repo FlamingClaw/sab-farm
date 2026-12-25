@@ -24,6 +24,12 @@ local function note(s)
   local line = os.date("%H:%M:%S ") .. s
   T.log[#T.log + 1] = line
   if #T.log > 80 then table.remove(T.log, 1) end
+  if tostring(s):lower():find(" error", 1, true) then -- (for T.healthCheck)
+    T.errs = T.errs or {}
+    T.errs[#T.errs + 1] = os.clock()
+    if #T.errs > 40 then table.remove(T.errs, 1) end
+    T.errLast = tostring(s)
+  end
   local SAB = G.SAB
   if SAB and type(SAB.logAll) == "table" then
     SAB.logAll[#SAB.logAll + 1] = line
@@ -193,6 +199,11 @@ function T.refreshPass() T.pass.at = -1e9 return passState() end
 
 local function writeMe()
   pcall(makefolder, "SAB") pcall(makefolder, DIR)
+  if G.SAB_TEAM_HEALTH ~= false then
+    local okH, errH = pcall(T.healthCheck)
+    if not okH and T.hlErr ~= tostring(errH) then T.hlErr = tostring(errH) note("TEAM HEALTH failed: " .. T.hlErr) end
+    pcall(T.histTick)
+  end
   local P = T.pass
   local L = {
     "t=" .. os.time(), "role=" .. T.role, "job=" .. game.JobId,
@@ -232,7 +243,17 @@ local function writeMe()
     -- (v81) the island of this account's own plot, for the campfire plan
     "home=" .. tostring(T.homeIsland and T.homeIsland() or ""),
     "srv=" .. tostring(T.serverKind and T.serverKind() or ""),
+    -- (mission control: what the team table and the health file show of this account)
+    "ver=" .. tostring(T.version), "waxing=" .. tostring(LP:GetAttribute("WaxingCount") or ""),
+    "gold=" .. tostring(LP:GetAttribute("GoldenPulls") or 0), "bag=" .. tostring(T.savedCount and T.savedCount() or 0),
+    "cashx=" .. tostring(LP:GetAttribute("DailyBoostEndsAt") or 0),
+    "fps=" .. tostring(G.SAB and G.SAB.PF and math.floor((tonumber(G.SAB.PF.fps) or 0) + 0.5) or ""),
+    "mem=" .. tostring(G.SAB and G.SAB.PF and math.floor(tonumber(G.SAB.PF.mem) or 0) or ""),
+    "dph=" .. tostring(T.rates and T.rates.dph or ""), "day=" .. tostring(T.rates and T.rates.text or ""),
+    "prob=" .. table.concat(T.hl and T.hl.own or {}, "; "),
+    "off=" .. tostring(T.off and T.off.on and T.off.msg or ""),
   }
+  T.mine = L
   pcall(writefile, DIR .. "/" .. T.me .. ".txt", table.concat(L, "\n"))
 end
 T.writeMe = writeMe
@@ -1168,6 +1189,8 @@ local function bestFill()
   local st = ok and type(v) == "table" and v.state or nil
   if type(st) ~= "table" or type(st.entries) ~= "table" then return F end
   local n = 0
+  F.glazed = 0
+  for _, e in ipairs(st.entries) do if e.glaze and e.glaze ~= "" then F.glazed = F.glazed + 1 end end
   for _, e in ipairs(st.entries) do if (BEST and key(e.name) == BEST) or e.limited or isLimited(e.name) then n = n + 1 end end
   local p = myPlot()
   local ws = p and p:FindFirstChild("WaxStations")
@@ -1367,7 +1390,7 @@ end
 -- the lever pulled with full hands (CHURN pulls only with empty ones): its own thread, as fast as the
 -- lever allows, only while the Derby pulls are on, hands hold a kept butter and no station is free
 function T.holdPullStep()
-  if G.SAB_TEAM_HOLDROLL == false or T.tr.active or T.campFirst or not (T.role == "main" or T.derbyPullOn()) then return false end
+  if G.SAB_TEAM_HOLDROLL == false or T.tr.active or T.campFirst or (T.off and T.off.on) or not (T.role == "main" or T.derbyPullOn()) then return false end
   local held = LP:GetAttribute("SquishyEquipped")
   if not held or held == "" or isLimited(held) or freeStations() > 0 then return false end
   local SAB = G.SAB
@@ -2964,6 +2987,7 @@ local function buildUI()
   -- a reload of this module leaves the old cards behind: clear them first
   for _, c in ipairs(U.alt:GetChildren()) do if c:GetAttribute("SABTeam") then c:Destroy() end end
   local C = U.C
+  if T.missionOn() then T.missionUI(U, C) end
   local me = U.card(U.alt, "This account", T.role == "main" and "MAIN" or "ALT")
   me:SetAttribute("SABTeam", true)
   T.ui.root = me
@@ -2978,9 +3002,10 @@ local function buildUI()
     T.ui.feedB = U.button(r, "", C.panel2, 10, UDim2.new(0, 0, 0, 0), UDim2.new(1, 0, 1, 0))
     U.click(T.ui.feedB, function() T.feed.on = not T.feed.on note("TEAM: best-butter feeder " .. (T.feed.on and "on" or "off")) end)
   end
+  T.ui.rows, T.ui.passRows = {}, {}
+  if not T.missionOn() then -- (mission control has all of these two cards in one table)
   local all = U.card(U.alt, "Accounts in this server", "from SAB/team")
   all:SetAttribute("SABTeam", true)
-  T.ui.rows = {}
   for i = 1, 8 do
     local l, d = U.line(all, C.dim)
     l.Parent.Visible = false
@@ -2988,11 +3013,11 @@ local function buildUI()
   end
   local ps = U.card(U.alt, "Team totals", "income / stack / Derby / guild points")
   ps:SetAttribute("SABTeam", true)
-  T.ui.passRows = {}
   for i = 1, 8 do
     local l = U.line(ps, C.accent2)
     l.Parent.Visible = false
     T.ui.passRows[i] = l
+  end
   end
   local lg = U.card(U.alt, "Team log")
   lg:SetAttribute("SABTeam", true)
@@ -3042,6 +3067,7 @@ function T.paint()
     T.ui.feedB.BackgroundColor3 = T.feed.on and C.good or C.panel2
     T.ui.feedB.TextColor3 = T.feed.on and C.ink or C.dim
   end
+  if T.ui.mc then T.missionPaint(U, C) local n = #T.log U.put(T.ui.log, table.concat(T.log, "\n", math.max(1, n - 9), n)) return end
   local list = { { name = T.me, role = T.role, free = nil, stations = LP:GetAttribute("WaxStations"), holding = LP:GetAttribute("SquishyEquipped"),
     seated = tostring(seated()), rank = P.rank, points = P.points, open = P.open, fresh = true, mode = T.mode,
     guild = T.clan.n > 0 and (T.clan.done .. "/" .. T.clan.n) or "none" } }
@@ -3269,7 +3295,7 @@ function T.askTick()
 end
 T.dp = { at = 0, nextAt = 0, pulls = 0, off = false, offAt = 0, asked = 0 }
 function T.derbyPullOn()
-  if not T.alive or G.SAB_TEAM ~= T or T.role ~= "alt" or G.SAB_TEAM_DERBYPULL == false then return false end
+  if not T.alive or G.SAB_TEAM ~= T or T.role ~= "alt" or G.SAB_TEAM_DERBYPULL == false or (T.off and T.off.on) then return false end
   if os.clock() >= T.dp.offAt then
     T.dp.offAt = os.clock() + 60
     local ok, f = pcall(isfile, DIR .. "/derbypull_off.txt")
@@ -4224,6 +4250,50 @@ local function popupTick()
   end
 end
 T.popupTick = popupTick
+-- Game panels left open: on Dec 25 the main's screen was covered by the presents screen (PresentOpenGui, opened by
+-- the game itself, drawing two 3D views every frame) and three alts stood behind "While you were away" for hours -
+-- the game shows its next join pop-up only when the last one is closed. Each is closed with its OWN close button,
+-- after it has been open long enough for the user to be done with it; never a button that opens, buys or gifts.
+-- Off: SAB_TEAM_PANELS = false.
+T.PANELS = {
+  { name = "AwayButterGui", secs = 20, buttons = { { "Well", "OkButton" } } },
+  { name = "PresentOpenGui", secs = 90, buttons = { { "Grid", "Buttons", "Done" }, { "ExitButton" } } },
+  { name = "UpdateLogGui", secs = 90, buttons = { { "ExitButton" } } },
+  { name = "VipOfferGui", secs = 20, buttons = { { "ExitButton" } } },
+}
+T.pn = { at = 0, since = {}, n = 0 }
+function T.panelTick()
+  if G.SAB_TEAM_PANELS == false or os.clock() < T.pn.at then return false end
+  T.pn.at = os.clock() + 10
+  local pg = LP:FindFirstChild("PlayerGui")
+  local mg = pg and pg:FindFirstChild("MainGui")
+  if not mg then return false end
+  local did = false
+  for _, p in ipairs(T.PANELS) do
+    local g = mg:FindFirstChild(p.name)
+    if not (g and g:IsA("GuiObject") and g.Visible) then T.pn.since[p.name] = nil
+    else
+      T.pn.since[p.name] = T.pn.since[p.name] or os.clock()
+      if os.clock() - T.pn.since[p.name] >= p.secs then
+        T.pn.since[p.name] = nil -- (did not close: the wait starts again)
+        for _, path in ipairs(p.buttons) do
+          local b, shown = g, true
+          for _, part in ipairs(path) do
+            b = b and b:FindFirstChild(part)
+            if b and b.Visible == false then shown = false end
+          end
+          if b and shown then
+            press(b)
+            did, T.pn.n = true, T.pn.n + 1
+            note("TEAM: closed the game's leftover panel " .. p.name)
+            break
+          end
+        end
+      end
+    end
+  end
+  return did
+end
 -- (v94, the user Dec 14 15:25: a butter gift turns the receiver's screen white - the game's full-screen
 -- gift reveal (MainGui.GiftRevealGui, opened by its GiftRevealHandler on Remotes.GiftReceived) covers
 -- everything, the script's window too, until popupTick closes it a few seconds later. "Yes block
@@ -5648,6 +5718,407 @@ function T.watchdog()
   end
 end
 
+---------------------------------------------------------------- mission control
+-- One table of all six accounts, their problems in plain words and the next events, on the ALTS tab; the same as
+-- text in SAB/team_health.txt and, through the bridge, in out/health.txt on GitHub - one small file that is read
+-- from a phone without running anything in the game. Every account judges itself (T.healthCheck, "prob=" in its
+-- status file); what an account cannot see of itself - gone, frozen, in another server - the others see in
+-- T.teamView. A few string operations every 4-6 s; the table is one text label a row, painted only while open.
+-- Off: SAB_TEAM_HEALTH = false (checks), SAB_TEAM_MISSION = false (the old two cards), SAB_TEAM_BEAT = false (file).
+T.ACCOUNTS = type(G.SAB_TEAM_ACCOUNTS) == "table" and G.SAB_TEAM_ACCOUNTS
+  or { "o_oFlame3", "FlamedYou2", "Lightning_God121", "trashgame6o9", "PINKYSAYSG", "Trashgame6o9o" }
+T.hl = { since = {}, own = {} }
+function T.missionOn() return G.SAB_TEAM_MISSION ~= false and G.SAB_TEAM_HEALTH ~= false end
+function T.healthCheck()
+  local now, H, out = os.clock(), T.hl, {}
+  local SAB = G.SAB
+  local S, PF, C = SAB and SAB.S or {}, SAB and SAB.PF or {}, SAB and SAB.CFG or {}
+  local function flag(id, bad, secs, text) -- a problem once it has lasted secs
+    if not bad then H.since[id] = nil return end
+    H.since[id] = H.since[id] or now
+    if now - H.since[id] >= secs then out[#out + 1] = type(text) == "function" and text(math.floor((now - H.since[id]) / 60)) or text end
+  end
+  local held = LP:GetAttribute("SquishyEquipped")
+  if held == "" then held = nil end
+  if held ~= H.held then H.held, H.since.held = held, nil end
+  local nice = tostring(held or ""):gsub("Butter$", "")
+  local stop = T.userStop and T.userStop() or false
+  flag("stop", stop, 0, "stopped with STOP in the window")
+  flag("run", S.running == false and not stop and not (T.tr and T.tr.active), 120, "the farm is not running")
+  flag("frozen", T.fz and (T.fz.miss or 0) > 0, 0, "the game server does not answer")
+  if now >= (H.srvAt or 0) then H.srvAt, H.srv = now + 60, T.serverKind() end
+  flag("public", H.srv == "public", 120, "in a PUBLIC server: rejoin the private one by hand")
+  flag("limited", held ~= nil and T.role == "alt" and isLimited(held), 180, function(m) return ("holding the Limited %s for the main for %d min"):format(nice, m) end)
+  flag("held", held ~= nil and not isLimited(held) and freeStations() > 0 and not T.paused, 240, function(m) return ("holding %s for %d min although a station is free"):format(nice, m) end)
+  -- (rolls: CHURN counts every one it sees. Not at the campfire, where the alts sit.)
+  if S.rolls ~= H.rolls or T.campFirst or S.running == false then H.rolls, H.rollAt = S.rolls, now end
+  if S.rolls and now - (H.rollAt or now) >= 420 then out[#out + 1] = ("no roll for %d min"):format(math.floor((now - H.rollAt) / 60)) end
+  local fps, mem, lim = tonumber(PF.fps) or 0, tonumber(PF.mem) or 0, tonumber(C.MemLimit) or 0
+  flag("fps", fps > 0 and fps < (T.FPS or 15) * 0.5, 180, function() return ("slow: %d FPS"):format(math.floor(fps + 0.5)) end)
+  flag("mem", lim > 0 and mem > lim * 0.85, 120, function() return ("memory %d of %d MB: rejoin it when you can"):format(math.floor(mem), lim) end)
+  local e = 0
+  for _, at in ipairs(T.errs or {}) do if now - at < 600 then e = e + 1 end end
+  if e >= 3 then out[#out + 1] = ("%d script errors in 10 min (%s)"):format(e, tostring(T.errLast):gsub("[\n;|]", " "):sub(1, 60)) end
+  local B = G.SAB_BRIDGE
+  flag("bridge", not (B and B.alive), 120, "bridge off: Claude cannot reach it")
+  flag("token", B ~= nil and tostring(B.last):find("token", 1, true) ~= nil, 60, "GitHub refuses the bridge token")
+  if T.savedCount then flag("bag", T.savedCount() >= 28, 300, "the boost bag is full (30)") end
+  local okD, d = pcall(function() return SAB.PX.data() end)
+  if okD and type(d) == "table" then flag("pets", #(d.pets or {}) >= (tonumber(d.maxOwned) or 60), 600, "pet storage full") end
+  -- free things left lying about
+  local pr = 0
+  pcall(function()
+    local cfg = require(RS.Modules.PresentConfig)
+    local at = type(cfg.openTime) == "function" and cfg.openTime() or cfg.openAt
+    if workspace:GetServerTimeNow() >= at then pr = tonumber(LP:GetAttribute(cfg.freeAttribute or "PresentsReady")) or 0 end
+  end)
+  flag("presents", pr > 0, 900, function() return pr .. " presents not opened" end)
+  flag("advent", (tonumber(LP:GetAttribute("AdventReady")) or 0) > 0, 1800, "an Advent door is not opened")
+  local R = T.rates
+  flag("income", R and R.share and R.share < 0.5, 900, function() return ("income down to %d%% of the last day's best"):format(math.floor(R.share * 100)) end)
+  H.own = out
+  return out
+end
+
+-- History: one line per account every 10 min in SAB/stats/<Name>.csv (~60 bytes, 9 KB a day; two weeks kept):
+-- time, steady income, best butters, Derby points, guild XP, glazed in the stack, memory. It survives rejoins.
+-- T.histRate("best", 86400) -> change, hours covered.
+T.hist = { list = nil, at = 0 }
+T.HISTDIR = "SAB/stats"
+local HF = { "t", "inc", "best", "dpts", "gxp", "glazed", "mem" }
+function T.histTick()
+  local H, now = T.hist, os.time()
+  local path = T.HISTDIR .. "/" .. T.me .. ".csv"
+  if not H.list then
+    H.list, H.at = {}, os.clock() + 120 -- (the first sample once the stack and the guild have been read)
+    pcall(makefolder, T.HISTDIR)
+    local ok, body = pcall(readfile, path)
+    local all = {}
+    for line in tostring(ok and body or ""):gmatch("[^\n]+") do all[#all + 1] = line end
+    if #all > 2300 then
+      pcall(writefile, path, table.concat(all, "\n", #all - 2015, #all) .. "\n")
+    end
+    for i = math.max(1, #all - 160), #all do
+      local s, k = {}, 0
+      for v in (all[i] .. ","):gmatch("([^,]*),") do k = k + 1 if HF[k] then s[HF[k]] = tonumber(v) end end
+      if s.t and now - s.t < 93600 then H.list[#H.list + 1] = s end
+    end
+  end
+  if os.clock() < H.at then return false end
+  H.at = os.clock() + 600
+  local F, Cn = T.fill or {}, T.clan or {}
+  local s = { t = now, inc = tonumber(LP:GetAttribute("SteadyIncomePerSecond") or LP:GetAttribute("IncomePerSecond")), best = tonumber(F.best), dpts = tonumber(Cn.derbyMine),
+    gxp = tonumber(Cn.xp), glazed = tonumber(F.glazed), mem = math.floor(tonumber(G.SAB and G.SAB.PF and G.SAB.PF.mem) or 0) }
+  H.list[#H.list + 1] = s
+  while H.list[1] and now - H.list[1].t > 93600 do table.remove(H.list, 1) end
+  local L = {}
+  for i, k in ipairs(HF) do L[i] = s[k] == nil and "" or (k == "inc" and ("%.4g"):format(s[k]) or ("%d"):format(s[k])) end
+  local line = table.concat(L, ",") .. "\n"
+  if type(appendfile) == "function" and pcall(appendfile, path, line) then H.saved = true
+  else local ok, body = pcall(readfile, path) pcall(writefile, path, (ok and body or "") .. line) end
+  local dD, dH = T.histRate("dpts", 3600)
+  local bD, bH = T.histRate("best", 86400)
+  local gD, gH = T.histRate("gxp", 86400)
+  local top = 0
+  for _, x in ipairs(H.list) do top = math.max(top, x.inc or 0) end
+  local first = H.list[1]
+  T.rates = { dph = dD and math.floor(dD / dH + 0.5) or "", share = (top > 0 and s.inc) and s.inc / top or nil }
+  local P = {}
+  if bD and bH >= 0.5 and first.inc and s.inc and first.inc > 0 then P[#P + 1] = ("income x%.3g"):format(s.inc / first.inc) end
+  if bD and bH >= 0.5 then P[#P + 1] = ("%+d best (%+d glazed)"):format(bD, (s.glazed or 0) - (first.glazed or 0)) end
+  if gD and gH >= 0.5 then P[#P + 1] = ("guild XP %d/h"):format(math.floor(gD / gH)) end
+  T.rates.text = #P > 0 and (("%.0fh: "):format(math.max(1, bH or gH)) .. table.concat(P, ", ")) or ""
+  return true
+end
+function T.histRate(field, secs)
+  local L = T.hist.list or {}
+  local z = L[#L]
+  if not (z and z[field]) then return nil end
+  for _, a in ipairs(L) do
+    if z.t - a.t <= secs + 300 and a[field] then
+      if a == z or a[field] > z[field] and (field == "dpts" or field == "gxp") then return nil end -- (a new Derby week / level)
+      return z[field] - a[field], (z.t - a.t) / 3600
+    end
+  end
+end
+
+-- What is coming, by the game's own clocks.
+T.ev = { at = -1e9 }
+function T.events(now)
+  local E = T.ev
+  if os.clock() - E.at >= 60 then -- (the parts that need the game's modules)
+    E.at, E.fix = os.clock(), {}
+    local function add(t, text) t = tonumber(t) if t and t > 1e9 then E.fix[#E.fix + 1] = { t = t, text = text } end end
+    pcall(function()
+      local ix = G.SAB.IX
+      ix.aac = ix.aac or require(RS:FindFirstChild("AdminAbuseClient"))
+      local st = ix.aac:GetState()
+      add(st.NextStartsAt, "admin show + game update: the servers restart, rejoin by hand")
+    end)
+    pcall(function() E.wx = require(RS.Modules.WeatherConfig) end)
+    add(T.clan and T.clan.derbyEnds, "Derby week ends")
+    pcall(function() for _, it in pairs(T.xmasCfg.byId) do add(it.opensAt, "new things in the Snowflake shop") end end)
+    pcall(function() local c = require(RS.Modules.ChristmasPassConfig) add(c.endsAt, "Christmas pass quests end") add(c.claimEndsAt, "last claims of the Christmas pass") end)
+    pcall(function() local c = require(RS.Modules.PresentConfig) add(c.autoOpenAt, "the game opens leftover presents") end)
+    pcall(function() add(T.xmasCfg.endsAt, "Christmas event ends") end)
+  end
+  local L, seen = {}, {}
+  local function add(t, text) if t > now and not seen[t .. text] then seen[t .. text] = true L[#L + 1] = { t = t, text = text } end end
+  for _, e in ipairs(E.fix) do add(e.t, e.text) end
+  local hour = math.floor(now / 3600) + 1
+  local W, what = E.wx, ""
+  if W and type(W.CycleOrder) == "table" and #W.CycleOrder > 0 and tonumber(W.RotateFrom) then
+    -- (seen live Nov 23, Dec 24, Dec 25: always one further than RotateFrom says; the running weather corrects it)
+    local n0 = math.floor(W.RotateFrom / 3600)
+    local okA, js = pcall(function() return RS:GetAttribute(W.StateAttribute or "WeatherCycle") end)
+    local at, cur = tostring(okA and js or ""):match('"startsAt":(%d+)'), tostring(okA and js or ""):match('"id":"(%w+)"')
+    if at and cur then for i, x in ipairs(W.CycleOrder) do if x == cur then E.shift = (i - 1 - (math.floor(tonumber(at) / 3600) - n0)) % #W.CycleOrder end end end
+    local id = W.CycleOrder[(hour - n0 + (E.shift or 1)) % #W.CycleOrder + 1]
+    for _, w in ipairs(W.Weathers or {}) do if w.Id == id then what = (" + %s (%s)"):format(tostring(w.Name), tostring(w.Effect)) end end
+  end
+  add(hour * 3600, "campfire" .. what)
+  add((math.floor(now / 86400) + 1) * 86400, "daily reset")
+  table.sort(L, function(a, b) if a.t ~= b.t then return a.t < b.t end return a.text < b.text end)
+  return L
+end
+function T.span(s) -- 754 -> "12m"
+  s = math.max(0, math.floor(s))
+  if s >= 172800 then return ("%dd%dh"):format(s // 86400, s % 86400 // 3600) end
+  if s >= 3600 then return ("%dh%02d"):format(s // 3600, s % 3600 // 60) end
+  return ("%dm"):format(math.ceil(s / 60))
+end
+
+-- All accounts as rows + the problems, each { who, text }.
+T.GONE = 90 -- (a status file older than this: a tick is 4-6 s, a long job in it ~30 s)
+function T.teamView()
+  local by, rows, probs, seen = {}, {}, {}, {}
+  for _, s in ipairs(T.peers()) do by[s.name] = s end
+  if T.mine then
+    local s = { name = T.me, player = LP }
+    for k, v in table.concat(T.mine, "\n"):gmatch("(%w+)=([^\n]*)") do s[k] = tonumber(v) or v end
+    by[T.me] = s
+  end
+  local names = {}
+  for _, n in ipairs(T.ACCOUNTS) do names[#names + 1] = n seen[n] = true end
+  for n, s in pairs(by) do if not seen[n] and s.player then names[#names + 1] = n end end
+  local now, okN = os.time(), 0
+  for _, n in ipairs(names) do
+    local s = by[n]
+    local age = s and type(s.t) == "number" and now - s.t or nil
+    local st = "ok"
+    if not age or (age > T.GONE and not s.player) then
+      st = "gone"
+      probs[#probs + 1] = { n, "not connected" .. (age and (" (last seen %s ago)"):format(T.span(age)) or "") }
+    elseif age > T.GONE then
+      st = "silent"
+      probs[#probs + 1] = { n, ("in the server, but its farm has been silent for %s: rejoin it"):format(T.span(age)) }
+    elseif tostring(s.job) ~= tostring(game.JobId) then
+      st = "away"
+      probs[#probs + 1] = { n, "in another server than " .. T.me }
+    end
+    if st ~= "gone" then
+      okN = okN + (st == "ok" and 1 or 0)
+      if st ~= "silent" and s.prob and s.prob ~= "" then probs[#probs + 1] = { n, tostring(s.prob) } end
+      if st ~= "silent" and tonumber(s.ver) and s.ver ~= T.version then probs[#probs + 1] = { n, ("runs team v%s, not v%d"):format(tostring(s.ver), T.version) } end
+    end
+    rows[#rows + 1] = { name = n, st = st, s = s or {} }
+  end
+  return { rows = rows, probs = probs, ok = okN, n = #names }
+end
+local ROW = "%-13s %6s %7s %5s %2s %4s %5s"
+function T.missionHead() return ROW:format("account", "$/s", "best", "wax", "GP", "2x", "Dby/h") end
+function T.missionRow(r, now)
+  local s = r.s
+  if r.st == "gone" then return ("%-13s not connected"):format(r.name:sub(1, 13)) end
+  local x = (tonumber(s.cashx) or 0) - now
+  local st = tonumber(s.stations) or 24
+  return ROW:format(r.name:sub(1, 13), fmtNum(s.inc), tostring(s.fill or "?") .. "/" .. tostring(s.fcap or 150),
+    ("%d/%d"):format(math.max(0, st - (tonumber(s.free) or 0)), st), tostring(s.gold or 0), x > 0 and T.span(x) or ("b" .. tostring(s.bag or 0)),
+    r.st == "silent" and "?" or (tonumber(s.dph) and fmtNum(s.dph) or "-"))
+end
+function T.missionUI(U, C)
+  local m = U.card(U.alt, "Mission control", "all accounts, now")
+  m:SetAttribute("SABTeam", true)
+  T.ui.mc = U.line(m, C.good)
+  T.ui.mcRows = {}
+  for i = 0, 8 do
+    local l = U.lbl(U.row(m, 12), i == 0 and T.missionHead() or "", 9, i == 0 and C.faint or C.text, false)
+    pcall(function() l.Font = U.FT.mono l.TextWrapped = false end)
+    l.Parent.Visible = i == 0
+    T.ui.mcRows[i] = l
+  end
+  T.ui.mcProb = U.grow(m, 10, C.warn)
+  T.ui.mcNext = U.line(m, C.accent2)
+  if T.offUI then T.offUI(U, C, m) end
+  T.ui.mcDay = U.line(m, C.info)
+end
+function T.missionPaint(U, C)
+  if T.offPaint then pcall(T.offPaint, U, C) end
+  local V, now = T.teamView(), workspace:GetServerTimeNow()
+  local tot, d = 0, 0
+  for i = 1, 8 do
+    local l, r = T.ui.mcRows[i], V.rows[i]
+    l.Parent.Visible = r ~= nil
+    if r then
+      U.put(l, T.missionRow(r, now))
+      local bad = r.st ~= "ok" and C.bad or ((r.s.prob and r.s.prob ~= "") and C.warn or C.text)
+      if T.ui["mcC" .. i] ~= bad then T.ui["mcC" .. i] = bad l.TextColor3 = bad end
+      if r.st ~= "gone" then tot, d = tot + (tonumber(r.s.inc) or 0), d + (tonumber(r.s.dpts) or 0) end
+    end
+  end
+  U.put(T.ui.mc, ("%d of %d connected | %s | %s/s | Derby %s"):format(V.ok, V.n, #V.probs == 0 and "all good" or (#V.probs .. " to look at"), fmtNum(tot), fmtNum(d)))
+  local P = {}
+  for i, p in ipairs(V.probs) do if i <= 6 then P[#P + 1] = p[1] .. ": " .. p[2] end end
+  U.put(T.ui.mcProb, table.concat(P, "\n"))
+  local E = T.events(now)
+  local N = {}
+  for i = 1, math.min(2, #E) do N[i] = T.span(E[i].t - now) .. " " .. E[i].text end
+  U.put(T.ui.mcNext, "next: " .. table.concat(N, " | "))
+  U.put(T.ui.mcDay, "here, last " .. ((T.rates and T.rates.text or "") ~= "" and T.rates.text or "day: being recorded"))
+end
+
+-- The health file. One account writes it (the main; without it the next by name), so six clients cost one upload.
+-- Sent when the set of problems has changed and stayed so for 90 s (at most every 2 min), else every 15 min
+-- (SAB_TEAM_BEATMIN): 4 uploads an hour, ~3 requests each; the token allows 5000. A file older than 20 min therefore
+-- means that all of them, the laptop or the net are down - the one case the farm cannot report itself.
+T.beat = { at = 0, sentAt = -1e9, n = 0 }
+function T.isLead()
+  if T.role == "main" then return true end
+  for _, s in ipairs(T.peers()) do
+    if s.player and type(s.t) == "number" and os.time() - s.t < T.GONE and (s.role == "main" or s.name < T.me) then return false end
+  end
+  return true
+end
+function T.healthText(V)
+  local now = workspace:GetServerTimeNow()
+  V = V or T.teamView()
+  local L = { ("SAB HEALTH t=%d %s by %s team v%d"):format(math.floor(now), os.date("%a %H:%M"), T.me, T.version),
+    ("%d of %d connected, %d problem(s)"):format(V.ok, V.n, #V.probs), "" }
+  for _, p in ipairs(V.probs) do L[#L + 1] = "! " .. p[1] .. ": " .. p[2] end
+  L[#L + 1] = T.missionHead() .. "  FPS   MB"
+  for _, r in ipairs(V.rows) do L[#L + 1] = T.missionRow(r, now) .. (r.st ~= "gone" and ("  %3s %4s"):format(tostring(r.s.fps), tostring(r.s.mem)) or "") end
+  L[#L + 1] = ""
+  for _, r in ipairs(V.rows) do if r.st ~= "gone" then L[#L + 1] = ("%s: %s%s"):format(r.name, tostring(r.s.mode or ""):sub(1, 90), (r.s.day and r.s.day ~= "") and (" | last " .. r.s.day) or "") end end
+  L[#L + 1] = ""
+  for i, e in ipairs(T.events(now)) do if i <= 6 then L[#L + 1] = ("in %s: %s"):format(T.span(e.t - now), e.text) end end
+  return table.concat(L, "\n")
+end
+function T.beatTick()
+  local Q = T.beat
+  if G.SAB_TEAM_BEAT == false or G.SAB_TEAM_HEALTH == false or os.clock() < Q.at then return false end
+  Q.at = os.clock() + 30
+  if not T.isLead() then Q.key, Q.sentKey = nil, nil return false end
+  local V, K = T.teamView(), {}
+  for i, p in ipairs(V.probs) do K[i] = p[1] .. ":" .. p[2]:gsub("%([^)]*%)", ""):gsub("%d+[hdm]?%d*h?", "#") end
+  local key = table.concat(K, "|")
+  local now = os.clock()
+  if key ~= Q.key then Q.key, Q.keyAt = key, now end
+  local changed = key ~= Q.sentKey and now - Q.keyAt >= 90 and now - Q.sentAt >= 120
+  local due = now - Q.sentAt >= (tonumber(G.SAB_TEAM_BEATMIN) or 15) * 60 and now - Q.keyAt >= 60
+  if not (changed or due or Q.force) then return false end
+  if changed and (Q.sentKey or "") ~= key and (Q.sentKey or key ~= "") then
+    note("TEAM HEALTH: " .. (#V.probs == 0 and "all good again" or (V.probs[1][1] .. ": " .. V.probs[1][2] .. (#V.probs > 1 and (" (+%d more)"):format(#V.probs - 1) or ""))))
+  end
+  Q.sentKey, Q.sentAt, Q.force, Q.n = key, now, nil, Q.n + 1
+  local text = T.healthText(V)
+  pcall(writefile, "SAB/team_health.txt", text)
+  local B = G.SAB_BRIDGE
+  if B and B.alive and type(B.upload) == "function" then pcall(B.upload, "out/health.txt", text) end
+  return true
+end
+function T.beatLoop() -- (its own thread: it must report when the team loop hangs)
+  while T.alive and G.SAB_TEAM == T do
+    task.wait(10)
+    local ok, err = pcall(T.beatTick)
+    if not ok and T.beat.err ~= tostring(err) then T.beat.err = tostring(err) note("TEAM HEALTH failed: " .. T.beat.err) end
+  end
+end
+
+---------------------------------------------------------------- "I'm closing the laptop"
+-- (Dec 24 18:07 the laptop was closed with a Limited in the main's hand, the Gingerbread House not claimed and a test
+-- half done.) One tap on any window - or SAB_TEAM.goOffline(true) through the bridge - tells all accounts, through
+-- one small file, to finish: no new lever pulls on the alts, no new trades, wraps, asks or claims; what is in the hands
+-- is waxed (or handed on), the cash collected, the daily reward claimed, settings and history saved. CHURN itself keeps
+-- running, so nothing is lost if the lid stays open. Each account says "ready" or what it still waits for; the
+-- button turns to READY when all are. Tapped again, or not closed within 20 min: farming as before.
+-- Off: SAB_TEAM_OFFLINE = false.
+T.off = { on = false, msg = "" }
+T.OFFFILE = "SAB/going_offline.txt"
+T.OFFSECS = 1200
+T.bornAt = os.time()
+function T.goOffline(on)
+  pcall(writefile, T.OFFFILE, on and ("t=%d by=%s"):format(os.time(), T.me) or "")
+  note("TEAM OFFLINE: " .. (on and "all accounts get ready to be closed" or "cancelled, farming as before"))
+end
+function T.offlineOn()
+  local O, on = T.off, false
+  if G.SAB_TEAM_OFFLINE ~= false then
+    local ok, body = pcall(readfile, T.OFFFILE)
+    local t = tonumber(tostring(ok and body or ""):match("^t=(%d+)"))
+    -- (older than this script: from before a rejoin, over)
+    on = t ~= nil and t >= T.bornAt and os.time() - t < T.OFFSECS
+    if O.on and not on and t and os.time() - t >= T.OFFSECS then note("TEAM OFFLINE: not closed within 20 min - farming as before") end
+  end
+  if on ~= O.on then O.on, O.prep, O.told, O.msg = on, nil, nil, "" end
+  return on
+end
+function T.offBlock() -- what must not be cut off, or nil
+  local held = LP:GetAttribute("SquishyEquipped")
+  if T.tr.active then return "a pet trade is running" end
+  if T.lim and T.lim.busy or T.giving then return "a butter is being handed over" end
+  if T.wrap and T.wrap.busy then return "gifts are being wrapped" end
+  if held and held ~= "" then return "still holding " .. tostring(held):gsub("Butter$", "") .. (freeStations() == 0 and " (all stations busy)" or "") end
+  return nil
+end
+function T.offTick()
+  local O, SAB = T.off, G.SAB
+  T.campFirst = false
+  if not O.prep then
+    O.prep = os.clock()
+    T.up.dailyAt = 0
+    SAB.S.lastCollect = -1e9 -- (CHURN collects at its next step)
+    if T.hist then T.hist.at = 0 end
+    if SAB.saveConfig then pcall(SAB.saveConfig, "acct_" .. T.me) end
+  end
+  pcall(freebies)
+  pcall(popupTick)
+  pcall(T.heldUnstick)
+  pcall(T.runGuard)
+  local tk = (type(tick) == "function") and tick or os.clock
+  local why = T.offBlock()
+  if not why and SAB.CFG.Collect and tk() - (tonumber(SAB.S.lastCollect) or 0) > 1e6 then why = "collecting the cash" end
+  O.msg = why or "ready"
+  T.mode = "getting ready to be closed: " .. O.msg
+  if T.beat and not why and not O.told then O.told = true T.beat.force = true end
+  if why then O.told = nil end
+  return why == nil
+end
+function T.offCount()
+  local n, wait = 0, {}
+  for _, r in ipairs(T.teamView().rows) do
+    if r.st ~= "gone" then
+      if r.s.off == "ready" then n = n + 1 else wait[#wait + 1] = r.name .. ": " .. ((r.s.off or "") ~= "" and tostring(r.s.off) or "starting") end
+    end
+  end
+  return n, wait
+end
+function T.offUI(U, C, m)
+  local r = U.row(m, 26)
+  T.ui.offB = U.button(r, "", C.panel2, 10, UDim2.new(0, 0, 0, 0), UDim2.new(1, 0, 1, 0))
+  U.click(T.ui.offB, function() T.goOffline(not T.offlineOn()) pcall(T.paint) end)
+  T.ui.offL = U.grow(m, 9, C.dim)
+end
+function T.offPaint(U, C)
+  if not T.ui.offB then return end
+  local n, wait = 0, {}
+  if T.offlineOn() then n, wait = T.offCount() end
+  local on = T.off.on
+  U.put(T.ui.offB, not on and "I'M CLOSING THE LAPTOP" or (#wait == 0 and "READY - CLOSE IT NOW (tap to cancel)" or ("GETTING READY %d/%d (tap to cancel)"):format(n, n + #wait)))
+  T.ui.offB.BackgroundColor3 = not on and C.panel2 or (#wait == 0 and C.good or C.warn)
+  T.ui.offB.TextColor3 = on and C.ink or C.dim
+  U.put(T.ui.offL, table.concat(wait, "\n"))
+end
+
 ---------------------------------------------------------------- loop
 task.spawn(function()
   note("TEAM v" .. T.version .. ": " .. T.me .. " as " .. T.role)
@@ -5655,6 +6126,7 @@ task.spawn(function()
   task.spawn(T.showerLoop)
   task.spawn(T.goalLoop)
   task.spawn(T.holdPullLoop)
+  task.spawn(T.beatLoop)
   while T.alive and G.SAB_TEAM == T do
     local SAB = G.SAB
     if SAB and SAB.S and SAB.S.alive and T.role == "alt" and isLimited(LP:GetAttribute("SquishyEquipped")) then
@@ -5673,6 +6145,14 @@ task.spawn(function()
       -- (v100: every team job ends with S.running = true - a give, a stuck pad, the lever - so the window's STOP
       -- was undone by the next one. AutoStart off + not running = the user's STOP: nothing is done until START.)
       T.mode = "stopped (STOP in the window) - press START to go on"
+      T.stepName = "writeMe"
+      pcall(writeMe)
+      local U = SAB.U
+      if U and U.alt and U.alt.Visible then pcall(T.paint) end
+    elseif SAB and SAB.S and SAB.S.alive and T.offlineOn() then
+      T.stepName = "T.offTick"
+      local okO, errO = pcall(T.offTick)
+      if not okO then note("TEAM OFFLINE error: " .. tostring(errO)) end
       T.stepName = "writeMe"
       pcall(writeMe)
       local U = SAB.U
@@ -5699,6 +6179,7 @@ task.spawn(function()
       pcall(freebies)
       T.stepName = "popupTick"
       pcall(popupTick)
+      pcall(T.panelTick)
       local okP, errP = true, nil
       if not T.campFirst then okP, errP = pcall(T.petTick) end -- (no new pet trade while the campfire burns)
       if not okP then note("TEAM PETS error: " .. tostring(errP)) end

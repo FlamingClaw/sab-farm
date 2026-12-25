@@ -2249,7 +2249,7 @@ function TM.glazeCount()
 end
 function TM.finishedOne(w, before)
     TM.finished = TM.finished + 1
-    task.wait(2)
+    task.wait(6) -- (the butter lands ~3.7 s after; read after 2 s, a glazed one was logged as "no glaze" - Dec 25)
     local n, g, cnt, cap = TM.glazeCount()
     if n and before and n > before then
         TM.glazed = TM.glazed + 1

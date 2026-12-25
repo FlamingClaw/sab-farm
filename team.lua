@@ -703,7 +703,7 @@ T.DW_MIN, T.DW_MAX = 3, 8   -- stations: no more than a third of the 24
 T.DW_PER = 280              -- Derby points an hour one station adds, the lever pulls it costs taken off
 T.DW_LAST = 6 * 3600        -- the last 6 h; sooner only when 6 h would not be enough
 T.DW_EARLY = 24 * 3600
-T.dw = { n = 0, ids = {}, seen = 0, placed = 0, helped = 0, tier = 1, bad = 0, msg = "off", why = "", at = -1e9, onAt = nil, offSince = nil }
+T.dw = { n = 0, ids = {}, wh = {}, seen = 0, placed = 0, helped = 0, tier = 1, bad = 0, msg = "off", why = "", at = -1e9, onAt = nil, offSince = nil }
 -- the rarities whose waxes can be helped, fastest first
 T.DW_TIERS = {}
 do
@@ -863,7 +863,9 @@ function T.derbyWaxCan()
   if not T.clan.inClan then return false, "no guild" end
   if (T.off and T.off.on) or T.userStop() then return false, "paused" end
   local F = T.fill
-  if not F or F.at <= -1e9 or not F.inStack or F.inStack < F.cap then return false, ("stack %s/%s"):format(tostring(F and F.inStack or "?"), tostring(F and F.cap or "?")) end
+  -- (best ones stored for a guild stack quest's slots come back after it: they count, as for T.full - the quests come
+  -- new at 18:00, two hours before a Derby ends)
+  if not F or F.at <= -1e9 or not F.inStack or F.inStack + (T.qs and T.qs.stored or 0) < F.cap then return false, ("stack %s/%s"):format(tostring(F and F.inStack or "?"), tostring(F and F.cap or "?")) end
   if (tonumber(LP:GetAttribute("WaxStations")) or 0) < 12 then return false, "too few stations" end
   return true
 end
@@ -877,8 +879,10 @@ function T.derbyWaxPlan()
   local alts, w = 1, D.helped * 12
   for _, s in ipairs(T.peers()) do
     if s.fresh and s.role == "alt" and tostring(s.dwcan) == "true" then alts = alts + 1 end
-    if s.fresh and s.role == "alt" then w = w + (tonumber(s.dwh) or 0) * 12 end
+    -- (a late status keeps its last count: nothing counted as earned twice)
+    if s.role == "alt" and tonumber(s.dwh) then D.wh[s.name] = tonumber(s.dwh) end
   end
+  for _, h in pairs(D.wh) do w = w + h * 12 end
   local H = type(dd) == "table" and T.derbyWaxSample(dd, os.time(), w) or nil
   if not can then return 0, why end
   if tonumber(sw) then return math.max(0, math.min(T.DW_MAX, math.floor(tonumber(sw)))), "set by hand" end
@@ -917,17 +921,20 @@ function T.derbyWax(C, held)
   if mineHeld and real > 0 and (D.n > 0 or (D.heldOk or 0) > os.clock()) then want = true end
   D.want = want
   if want then
-    D.heldOk = os.clock() + 20
-    for k in pairs(T.derbyWaxKeys()) do C.Targets[k] = true end
+    -- (the whole list only while the rule is on and one is missing; else just the one in hand)
+    local keys = D.n > 0 and live < D.n and T.derbyWaxKeys() or {}
+    if D.n > 0 then D.heldOk = os.clock() + 20 end
+    for k in pairs(keys) do C.Targets[k] = true end
     if mineHeld then C.Targets[hk] = true end
     C.WaxOk = type(C.WaxOk) == "table" and C.WaxOk or (C.NoWax and {} or nil)
     if C.WaxOk then
-      for k in pairs(T.derbyWaxKeys()) do C.WaxOk[k] = true end
+      for k in pairs(keys) do C.WaxOk[k] = true end
       if mineHeld then C.WaxOk[hk] = true end
     end
   end
+  T.derbyWaxGuard()
   D.msg = D.n > 0 and ("%d of %d stations wax %s | %d waxed, %d helps | %s"):format(live, D.n, T.DW_TIERS[D.tier].rar, D.placed, D.helped, D.why) or ("off - " .. D.why)
-  if D.n > 0 then T.mode = tostring(T.mode) .. (" | Derby waxes %d/%d"):format(live, D.n) end
+  D.live = live
   return want
 end
 -- between two ticks (6 s): a station set aside is never taken by a best butter, and no more than D.n are waxed
@@ -935,9 +942,26 @@ function T.derbyWaxGuard()
   local D = T.dw
   local SAB = G.SAB
   local C = SAB and SAB.CFG
+  if C and T.role == "alt" and D.n <= 0 and D.want and (LP:GetAttribute("SquishyEquipped") or "") == "" then
+    D.want = false -- (the rule is off and the last one left the hand: no other one is bought before the next tick)
+    for k in pairs(T.derbyWaxKeys()) do C.Targets[k] = nil end
+  end
   if not C or T.role ~= "alt" or D.n <= 0 or not C.NoWax or type(C.WaxOk) ~= "table" then return end
-  if BEST and C.WaxOk[BEST] and freeStations() <= 0 then C.WaxOk[BEST] = nil T.glazeHere = false end
   local held = LP:GetAttribute("SquishyEquipped")
+  if BEST then
+    local eff, real = freeStations()
+    if eff <= 0 then
+      -- a best butter in hand is never sold, nor kept there for want of the stations set aside: nobody takes it
+      -- (dropBest, or 60 s without a taker) -> it goes to the free one, the next that frees is set aside instead
+      local nt = T.bp.noTakerSince
+      if real > 0 and held and held ~= "" and key(held) == BEST and not T.askBest
+        and (T.dropBest or (nt and os.clock() - nt >= 60)) then
+        C.Targets[BEST] = true C.WaxOk[BEST] = true
+      else
+        C.WaxOk[BEST] = nil T.glazeHere = false
+      end
+    end
+  end
   if (held == nil or held == "") and T.derbyWaxLive() >= D.n then
     for k in pairs(T.derbyWaxKeys()) do C.Targets[k] = nil end
   end
@@ -1154,7 +1178,7 @@ local function altTick()
   -- holding something with no station free (a gift to wax, an index butter): after 60 s it is sold
   -- rather than blocking everything else (never a Sushi or a Limited - those wait for a station)
   local hk = held and held ~= "" and key(held) or nil
-  if hk and free == 0 and not isTop(hk) and not isLimited(held) then
+  if hk and free == 0 and not isTop(hk) and not isLimited(held) and not (T.dw.want and T.isDerbyWax(hk)) then
     T.stuckSince = T.stuckSince or os.clock()
     if os.clock() - T.stuckSince > 60 then
       Tg[hk] = nil
@@ -1178,6 +1202,7 @@ local function altTick()
   end
   T.mode = (T.bestOnly and ("best only: " .. tostring(BEST) .. (full and (" (my stack is full of them: " .. F.best .. "/" .. F.cap .. (T.glazeHere and ", glaze-farming them here: the main's stations are all busy)" or ", none waxed here)")) or (T.starter and " (new account: climbing with the best butter it can afford, the team sends the best one)" or ""))) or ((P.need or guildLate) and "keep+wax (quest)" or "sell (pulls go on)")) .. (giftWaiting and (C.Targets[key(held)] and ", gift to wax" or ", gift to sell") or "")
     .. (wantUp and ", campfire waits" or ", campfire on")
+    .. (T.dw.n > 0 and (" | Derby waxes %d/%d"):format(T.dw.live or 0, T.dw.n) or "")
 end
 
 T.altTick = altTick
@@ -1706,7 +1731,7 @@ function T.heldUnstick()
   -- station busy, 0 Derby points; it hands the one it holds to an alt with room, or rolls on)
   if T.tr.active or T.campFirst or G.SAB_TEAM_HOLDROLL == false then T.hu.since = nil return false end
   local held = LP:GetAttribute("SquishyEquipped")
-  if not held or held == "" or isLimited(held) or T.isDerbyWax(held) or freeStations() > 0 then T.hu.since, T.hu.name = nil, nil return false end
+  if not held or held == "" or isLimited(held) or (T.dw.n > 0 and T.isDerbyWax(held)) or freeStations() > 0 then T.hu.since, T.hu.name = nil, nil return false end
   local k = key(held)
   if T.hu.name ~= k then T.hu.name, T.hu.since = k, os.clock() end
   if os.clock() < (T.feed.globalWait or 0) or os.clock() < (T.hu.at or 0) then return false end
@@ -1734,7 +1759,7 @@ function T.padFlow()
   local SAB = G.SAB
   local pn = padName()
   if not pn or isLimited(pn) or not (SAB and SAB.CFG.Targets[key(pn)]) then return false end
-  if T.dw.n > 0 and T.isDerbyWax(pn) then return false end -- (CHURN buys and waxes it)
+  if T.isDerbyWax(pn) then return false end -- (CHURN buys and waxes it)
   local b = buyPrompt()
   local price = SI[pn] and tonumber(SI[pn].price)
   if not (b and b.Enabled and price and money() >= price) then return false end -- (no money: rolled on)
@@ -3179,7 +3204,11 @@ function T.housekeep()
   end
   if os.clock() >= T.hk.saveAt and SAB.saveConfig then
     T.hk.saveAt = os.clock() + 1800
+    -- (never with the Derby waxes ticked: after a rejoin CHURN would wax them before the first altTick)
+    local tg, off = SAB.CFG.Targets, {}
+    for _, t in ipairs(T.role == "alt" and T.dw.want and T.DW_TIERS or {}) do for k in pairs(t.keys) do if tg[k] then off[k] = true tg[k] = nil end end end
     pcall(SAB.saveConfig, "acct_" .. LP.Name)
+    for k in pairs(off) do tg[k] = true end
   end
   if T.role == "main" and os.clock() >= T.hk.cleanAt and type(listfiles) == "function" then
     T.hk.cleanAt = os.clock() + 3600
@@ -5634,7 +5663,7 @@ function T.helpableWaxes()
   return n
 end
 function T.callTick()
-  if G.SAB_TEAM_CALLS == false or os.clock() < T.calls.at or (T.dw.n or 0) > 0 then return false end
+  if G.SAB_TEAM_CALLS == false or os.clock() < T.calls.at or (T.dw.n or 0) > 0 or (T.dw.live or 0) > 0 then return false end
   T.calls.at = os.clock() + 240
   local Cn = T.clan
   if not (Cn and Cn.inClan) then return false end
@@ -6721,6 +6750,14 @@ function T.offTick()
   if not O.prep then
     O.prep = os.clock()
     T.up.dailyAt = 0
+    if T.role == "alt" and T.dw.n > 0 then -- (altTick does not run from here on: the stations given back now)
+      T.dw.n, T.dw.want, T.dw.why, T.dw.msg = 0, false, "paused", "off - paused"
+      local Cf = SAB.CFG
+      for _, t in ipairs(T.DW_TIERS) do for k in pairs(t.keys) do Cf.Targets[k] = nil end end
+      local h = LP:GetAttribute("SquishyEquipped")
+      if h and h ~= "" and T.isDerbyWax(h) then Cf.Targets[key(h)] = true end
+      if BEST and type(Cf.WaxOk) == "table" and freeStations() > 0 then Cf.Targets[BEST] = true Cf.WaxOk[BEST] = true end
+    end
     SAB.S.lastCollect = -1e9 -- (CHURN collects at its next step)
     if T.hist then T.hist.at = 0 end
     if SAB.saveConfig then pcall(SAB.saveConfig, "acct_" .. T.me) end

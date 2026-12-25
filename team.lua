@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 105 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 106 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -3464,8 +3464,12 @@ function T.derbyHooks()
         local ok, v = pcall(T.derbyScore, FU, list)
         if ok and v then return v end
       end
+      if role == "away" then return T.awayScore(FU, list) end
+      -- (Dec 25: an account that shares a pet keeps it on in its glaze team too - worn ~27 s at every finish)
+      if role == "glaze" and not FU.dreaming then return oS(role, list, ...) + T.socialBonus(list) end
       return oS(role, list, ...)
     end
+    T.shareHooks(SAB)
     FU.rsCache, FU.rsN, FU.lastBuild = {}, 0, 0 -- (the teams are looked at again now)
   end
   QX._dpT = T
@@ -3485,7 +3489,97 @@ end
 -- farm / wax / glaze teams have no Boba Axolotl of their own: one alt wears it for everybody (income), one
 -- wears the Elephant (+35% wax speed for all). They keep the Star Whale and one Capybara - the user Dec 12:
 -- "huge whale + some luck or whatever makes most sense".) Off: SAB_TEAM_SOCIAL = false.
-T.SOCIAL = { FlamedYou2 = "BobaAxolotl", Lightning_God121 = "Elephant" }
+-- (Dec 25, measured: income = stack x money tier x VIP x pets x shared Boba x guild x index x friends, exact on all
+-- six. A giver loses its Capybara's 26%: that costs FlamedYou2 (money x7) 1.8e25/s, Trashgame6o9o (x1) 2.4e24 - so
+-- the poorest accounts do the sharing. The Goldfish came off the main: its slot there is worth a Huge Kangaroo.)
+-- SAB_TEAM_SOCIAL_OLD = true: as before.
+T.SOCIAL = G.SAB_TEAM_SOCIAL_OLD == true and { FlamedYou2 = "BobaAxolotl", Lightning_God121 = "Elephant" }
+  or { Trashgame6o9o = "BobaAxolotl", Lightning_God121 = "Elephant", PINKYSAYSG = "Goldfish" }
+-- What the others share with this account (attribute GuildPetGifts, lines "socialIncome|0.175|name|pet"; only the
+-- best one of a kind counts, one's own included). CHURN's team choice did not know: the main wore a Boba Axolotl and
+-- an Elephant of its own in its FULL team next to the alts' ones - two slots for nothing. Now a shared boost counts as
+-- there already when the teams to WEAR are chosen (FU.plan) and in the wax speed of a saved team (TM.speedOf). Not in
+-- FU.dream, the pets to own, sell or hand out. A giver swaps pets for seconds: a gift counts for 15 min after it was
+-- last seen. Off: SAB_TEAM_GIFTS = false.
+T.shr = { seen = {}, now = {}, sig = "", at = 0, co = {} }
+T.SHAREKEEP = 900
+function T.shareTick()
+  local Q = T.shr
+  if os.clock() < Q.at then return false end
+  Q.at = os.clock() + 5
+  for line in tostring(LP:GetAttribute("GuildPetGifts") or ""):gmatch("[^\n]+") do
+    local kind, v = line:match("^(social%a+)|([%d%.]+)|")
+    v = tonumber(v)
+    if kind and v and v > 0 then Q.seen[kind] = { v = v, at = os.clock() } end
+  end
+  local cur, sig = {}, {}
+  if G.SAB_TEAM_GIFTS ~= false then
+    for k, x in pairs(Q.seen) do if os.clock() - x.at < T.SHAREKEEP then cur[k] = x.v sig[#sig + 1] = k .. "=" .. x.v end end
+  end
+  table.sort(sig)
+  sig = table.concat(sig, " ")
+  Q.now = cur
+  if sig == Q.sig then return false end
+  Q.sig = sig
+  local FU = G.SAB and G.SAB.FU
+  if FU then FU.lastBuild = 0 end -- (the teams are looked at again)
+  note("TEAM: pets the others share with me: " .. (sig ~= "" and sig or "none"))
+  return true
+end
+function T.shareHooks(SAB)
+  local FU, TM = SAB.FU, SAB.TM
+  if not (FU and FU.stats and FU.plan) then return end
+  local Q = T.shr
+  FU._origStats, FU._origPlan = FU._origStats or FU.stats, FU._origPlan or FU.plan
+  local oSt, oP = FU._origStats, FU._origPlan
+  FU.stats = function(list)
+    local s, soc, hk, cos = oSt(list)
+    if Q.co[coroutine.running() or 0] and not FU.dreaming then
+      for k, v in pairs(Q.now) do soc[k] = math.max(soc[k] or 0, v) end
+    end
+    return s, soc, hk, cos
+  end
+  local function within(f) -- (the search yields: only this thread sees the gifts)
+    return function(...)
+      local co = coroutine.running() or 0
+      local was = Q.co[co]
+      Q.co[co] = true
+      local r = table.pack(pcall(f, ...))
+      Q.co[co] = was
+      if not r[1] then error(r[2], 0) end
+      return table.unpack(r, 2, r.n)
+    end
+  end
+  FU.plan = within(oP)
+  if TM and TM.speedOf then
+    TM._origSpeedOf = TM._origSpeedOf or TM.speedOf
+    TM.speedOf = within(TM._origSpeedOf)
+  end
+end
+function T.capOf(FU, list) -- the game's applyCap for this list, and its shared boosts
+  local c, hc, cosmic = FU.caps(), FU.hcaps(), FU.cosmic()
+  local s, soc, hk, cos = FU.stats(list)
+  return function(k)
+    local tot, l = s[k] or 0, (hk[k] and hc[k]) or c[k] or math.huge
+    local v = math.min(tot, l)
+    if cos[k] and tot > l then
+      local room = 0
+      for n, x in pairs(cos[k]) do room = room + math.min(x, cosmic[n] or 0) end
+      v = v + math.min(tot - l, room)
+    end
+    return v
+  end, soc
+end
+-- The pets to leave on when the laptop is closed (T.offTick). Away money = stack x money tier x VIP x (1 + guild%) x
+-- (1 + offline pets), 10% of it for 12 h: one Huge Nebula Seahorse makes it x2.31, two x2.5 (the game's own figure,
+-- measured Dec 25). And a wax that finishes while away seems to roll its glaze with the pets left on ("your pets' glaze
+-- boosts work while you're away"): Dec 24 the main closed on its glaze team, 5 of 21 glazed (3 Choco, 1 Brulee), four
+-- alts on farm teams 2 of 52. Both in seconds of income; the glazes count for most of a day.
+function T.awayScore(FU, list)
+  local cap = T.capOf(FU, list)
+  local waxes = math.max(tonumber(LP:GetAttribute("WaxingCount")) or 0, 1)
+  return 1650 * cap("offline") + 60000 * waxes / 180 * FU.glazeGain(cap("glaze"), cap("glazeUp"))
+end
 function T.socialBonus(list)
   local want = G.SAB_TEAM_SOCIAL ~= false and T.SOCIAL[T.me]
   if not want then return 0 end
@@ -6148,7 +6242,14 @@ function T.offlineOn()
     on = t ~= nil and t >= T.bornAt and os.time() - t < T.OFFSECS
     if O.on and not on and t and os.time() - t >= T.OFFSECS then note("TEAM OFFLINE: not closed within 20 min - farming as before") end
   end
-  if on ~= O.on then O.on, O.prep, O.told, O.msg = on, nil, nil, "" end
+  if on ~= O.on then
+    O.on, O.prep, O.told, O.msg = on, nil, nil, ""
+    if not on and O.away then
+      local TM = G.SAB and G.SAB.TM
+      if TM and O.away == "worn" then TM.editing, TM.nextTry = false, 0 end -- (cancelled: CHURN puts its team back on)
+    end
+    O.away, O.awayIds = nil, nil
+  end
   return on
 end
 function T.offBlock() -- what must not be cut off, or nil
@@ -6158,6 +6259,35 @@ function T.offBlock() -- what must not be cut off, or nil
   if T.wrap and T.wrap.busy then return "gifts are being wrapped" end
   if held and held ~= "" then return "still holding " .. tostring(held):gsub("Butter$", "") .. (freeStations() == 0 and " (all stations busy)" or "") end
   return nil
+end
+-- the away pets put on, once, when nothing is left to do; CHURN's own switching rests meanwhile (TM.editing, which
+-- it drops by itself after 2 min). Off: SAB_TEAM_AWAYTEAM = false.
+function T.awayWear() -- nil: worn (or nothing to do), else what it waits for
+  local O, SAB = T.off, G.SAB
+  local FU, TM, PX = SAB.FU, SAB.TM, SAB.PX
+  if G.SAB_TEAM_AWAYTEAM == false or not (FU and FU.wear and FU.best and TM and PX and SAB.CFG.Teams) then return nil end
+  local tk = (type(tick) == "function") and tick or os.clock
+  if O.away == "worn" then TM.editing, TM.editingSince = true, tk() return nil end
+  if O.away == "failed" then return nil end
+  if O.away ~= "busy" then
+    if TM.editing then return "the pet teams are being rebuilt" end
+    O.away = "busy"
+    TM.editing, TM.editingSince = true, tk()
+    task.spawn(function()
+      local ok, r = pcall(function()
+        local d = PX.data()
+        if not d then return false end
+        local ids = FU.best("away", FU.owned(d), FU.slots())
+        O.awayIds = ids
+        return FU.wear(ids)
+      end)
+      if not O.on then TM.editing, TM.nextTry = false, 0 return end -- (cancelled meanwhile)
+      O.away = (ok and r) and "worn" or "failed"
+      if O.away == "failed" then TM.editing, TM.nextTry = false, 0 end
+      note("TEAM OFFLINE: " .. (O.away == "worn" and "the pets for the night are on (away money, glazes)" or "the pets for the night could not be put on"))
+    end)
+  end
+  return "putting on the pets for the night"
 end
 function T.offTick()
   local O, SAB = T.off, G.SAB
@@ -6176,6 +6306,7 @@ function T.offTick()
   local tk = (type(tick) == "function") and tick or os.clock
   local why = T.offBlock()
   if not why and SAB.CFG.Collect and tk() - (tonumber(SAB.S.lastCollect) or 0) > 1e6 then why = "collecting the cash" end
+  if not why then why = T.awayWear() end
   O.msg = why or "ready"
   T.mode = "getting ready to be closed: " .. O.msg
   if T.beat and not why and not O.told then O.told = true T.beat.force = true end
@@ -6294,6 +6425,8 @@ task.spawn(function()
       pcall(guildJoin)
       T.stepName = "T.derbyHooks"
       pcall(T.derbyHooks)
+      T.stepName = "T.shareTick"
+      pcall(T.shareTick)
       if not T.campFirst then
         T.stepName = "T.crateCollect"
         local okCC, errCC = pcall(T.crateCollect)

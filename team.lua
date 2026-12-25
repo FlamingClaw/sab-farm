@@ -3574,7 +3574,7 @@ end
 -- The pets to leave on when the laptop is closed (T.offTick). Away money = stack x money tier x VIP x (1 + guild%) x
 -- (1 + offline pets), 10% of it for 12 h: one Huge Nebula Seahorse makes it x2.31, two x2.5 (the game's own figure,
 -- measured Dec 25). And a wax that finishes while away seems to roll its glaze with the pets left on ("your pets' glaze
--- boosts work while you're away"): Dec 24 the main closed on its glaze team, 5 of 21 glazed (3 Choco, 1 Brulee), four
+-- boosts work while you're away"): Dec 24 the main closed on its glaze team, 5 of 21 glazed (3 Choco, 1 Brulee), three
 -- alts on farm teams 2 of 52. Both in seconds of income; the glazes count for most of a day.
 function T.awayScore(FU, list)
   local cap = T.capOf(FU, list)

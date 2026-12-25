@@ -1,9 +1,9 @@
--- CHURN v42 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
+-- CHURN v43 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
 -- It buys ONLY the butters ticked in the BUTTERS tab (or what Auto Index / Best butter want), and it
 -- checks what is actually in your hands before waxing anything, so a butter someone gifts you is never
 -- placed. It never spends Robux: every Robux prompt is dropped while it runs. Limited butters are waxed
 -- only on CFG.MainAccount. With team.lua (loaded by altboot.lua) several accounts work as one team.
-local VERSION = "v42"
+local VERSION = "v43"
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local function toast(msg)
@@ -2292,7 +2292,10 @@ function TM.tick()
         local l = still and TM.left(st)
         if l then g.ends = t + l end -- the glaze team's own speed, helps included
         if not still then
-            TM.glazeFor, TM.afterUntil = nil, now() + 1.5
+            -- (Dec 25, measured with 59 short waxes: the glaze is rolled when the butter LANDS ON THE STACK, ~3.7 s
+            -- after the station clears - glaze team on right then 14 of 30 glazed, off 1 of 29. It came off after
+            -- 1.5 s, so nearly every roll was missed since Update 11.) Old: getgenv().SAB_GLAZETAIL = 1.5
+            TM.glazeFor, TM.afterUntil = nil, now() + (tonumber(genv.SAB_GLAZETAIL) or 7)
             if not TM.done[g.id or "?"] then -- each wax is counted once
                 TM.done[g.id or "?"], TM.doneN = true, TM.doneN + 1
                 if TM.doneN > 400 then TM.done, TM.doneN = { [g.id or "?"] = true }, 1 end

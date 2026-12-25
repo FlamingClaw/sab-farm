@@ -5883,8 +5883,8 @@ function T.events(now)
 end
 function T.span(s) -- 754 -> "12m"
   s = math.max(0, math.floor(s))
-  if s >= 172800 then return ("%dd%dh"):format(s // 86400, s % 86400 // 3600) end
-  if s >= 3600 then return ("%dh%02d"):format(s // 3600, s % 3600 // 60) end
+  if s >= 172800 then return ("%dd%dh"):format(math.floor(s / 86400), math.floor((s % 86400) / 3600)) end
+  if s >= 3600 then return ("%dh%02d"):format(math.floor(s / 3600), math.floor((s % 3600) / 60)) end
   return ("%dm"):format(math.ceil(s / 60))
 end
 

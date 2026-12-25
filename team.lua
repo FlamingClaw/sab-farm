@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 102 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 103 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -4676,13 +4676,46 @@ end
 ---------------------------------------------------------------- Christmas Patch / Update 11 rewards (v96)
 -- (the user Dec 24: "update it so that all of the updated stuff is included".) Free things only:
 --  - extra presents -> dice rolls + Gingerbread: PresentAction "convert" while PresentsExtras > 0
---  - presents (from Dec 25 19:00 UTC, PresentConfig.openAt): PresentAction "openAll"
+--  - presents: T.openPresents
 --  - wrapping milestones (50 2x wax, 150 Snow Day, 300 free Huge Reindeer): WrappingAction "start", id for
 --    the ids in the WrapReady attribute; the 2x wax waits until the stations are busy
 --  - Santa's Dice Board: DiceAction "roll" while tickets are left. NEVER DiceAction "buy" (Robux).
 -- (v98, the user Dec 24 06:47: "why hasn't the main used up all its dice") the main plays its own at once too.
 -- Off: SAB_TEAM_XMAS11 = false; the main keeps its rolls and presents until T.XMAS_MAIN_AT (Jan 2 06:00 UTC,
 -- its income grows as the stack fills): SAB_TEAM_XMAS_MAINNOW = false.
+-- Presents, patched overnight to Dec 25: opening is allowed from ReplicatedStorage.PresentsOpenAt (it came
+-- early), "openAll" is gone: PresentAction "open", "free", n -> { ok, result = { rewards, prizes, left } }. A free
+-- one holds a butter in 18% (12% the best kind, 4% Gingerbread House, 1.5% Christmas Tree, ... each Limited once an
+-- account); a won butter (prizes) comes into the HAND - so with empty hands only, one at a time, and after a
+-- butter a pause: the farm waxes it, a Limited goes to the main as always. Bought ones ("bought") are Robux.
+T.pres = { n = 0, butters = 0 }
+function T.openPresents(now, may)
+  local cfg = T.PresCfg
+  if not cfg or now >= (tonumber(cfg.endsAt) or 0) or not may("open") then return false end
+  local at = tonumber(cfg.openAt) or math.huge
+  if type(cfg.openTime) == "function" then local okT, t = pcall(cfg.openTime) if okT and tonumber(t) then at = t end end
+  if now < at then return false end
+  local function left() return tonumber(LP:GetAttribute("PresentsFree")) or tonumber(LP:GetAttribute("PresentsReady")) or 0 end
+  local n, got = 0, {}
+  while T.alive and n < 10 and left() > 0 and (LP:GetAttribute("SquishyEquipped") or "") == "" do
+    local r = RS.Remotes:FindFirstChild("PresentAction")
+    local ok, res = pcall(function() return r:InvokeServer("open", "free", 1) end)
+    if not ok or type(res) ~= "table" or res.ok ~= true then T.x11.wait.open = os.clock() + 900 break end
+    n = n + 1
+    local x = type(res.result) == "table" and res.result or {}
+    local pz = type(x.prizes) == "table" and x.prizes[1]
+    local rw = type(x.rewards) == "table" and x.rewards[1]
+    got[#got + 1] = tostring((pz or rw or {}).text or "?")
+    if pz then T.pres.butters = T.pres.butters + 1 T.x11.wait.open = os.clock() + 50 break end
+    task.wait(0.8)
+  end
+  if n > 0 then T.pres.n = T.pres.n + n note(("TEAM PRESENTS: opened %d - %s"):format(n, table.concat(got, ", "))) end
+  -- the panel the game puts over the whole screen: nothing left in it, closed by its own button
+  local pg = LP:FindFirstChild("PlayerGui")
+  local g = pg and pg:FindFirstChild("MainGui") and pg.MainGui:FindFirstChild("PresentOpenGui")
+  if g and g.Visible and left() <= 0 and type(firesignal) == "function" and g:FindFirstChild("ExitButton") then pcall(firesignal, g.ExitButton.Activated) end
+  return n > 0
+end
 T.x11 = { at = 0, msg = "", rolls = 0, dieFails = 0, wait = {} }
 -- "Derby Complete!" / "Week Complete!" cards: the game shows them only while its MainGui is on, and T.hudTick
 -- keeps that off on the alts, so nobody ever pressed "Collect!" there (Dec 24: two alts still had week 2971's).
@@ -4721,9 +4754,9 @@ function T.cardTick()
   return false
 end
 T.XMAS_MAIN_AT = 1798869600
-local DiceCfg, PresCfg
+local DiceCfg
 pcall(function() DiceCfg = require(RS.Modules.DiceConfig) end)
-pcall(function() PresCfg = require(RS.Modules.PresentConfig) end)
+pcall(function() T.PresCfg = require(RS.Modules.PresentConfig) end)
 local function x11Call(name, ...)
   local r = RS.Remotes:FindFirstChild(name)
   if not r then return false, nil end
@@ -4749,12 +4782,7 @@ function T.x11Tick()
     note("TEAM PRESENTS: extra presents " .. (ok and "turned into dice rolls: " or "not converted: ") .. x11Text(res))
     task.wait(1.2)
   end
-  if mine and PresCfg and now >= (tonumber(PresCfg.openAt) or math.huge) and now < (tonumber(PresCfg.endsAt) or 0) and may("open") then
-    local ok, res = x11Call("PresentAction", "openAll")
-    X.wait.open = os.clock() + 3600
-    if ok then note("TEAM PRESENTS: opened " .. tostring(type(res.result) == "table" and res.result.count or "all") .. " present(s)") end
-    task.wait(1.2)
-  end
+  if mine then T.openPresents(now, may) end
   for id in tostring(LP:GetAttribute("WrapReady") or ""):gmatch("[%w_]+") do
     local go = may("wrap" .. id)
     -- (2x wax for 30 min: worth it with many waxes on. Never "all 24 busy": best-only alts run 7-16 waxes, all five had

@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 103 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 104 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -82,8 +82,18 @@ pcall(function() local m = require(RS.Modules.AutoRollRules) if type(m) == "tabl
 T.ARR = ARR
 local ROLLABLE = ARR and type(ARR.tierOf) == "table" and next(ARR.tierOf) ~= nil and ARR.tierOf or nil
 local BEST, BESTINC, BESTNAME = nil, 0, nil
+-- (a tier can be in the tables before it is out: TierGate, a ReplicatedStorage switch - used for the Cat Cafe
+-- on Dec 12. Until it opens it is not the best butter, or everything would be sold for one nobody can roll.)
+-- Off: getgenv().SAB_TEAM_TIERGATE = false.
+function T.tierOpen(rar)
+  if G.SAB_TEAM_TIERGATE == false then return true end
+  local m = RS.Modules:FindFirstChild("TierGate")
+  local ok, open = pcall(function() return require(m).isOpen(rar) end)
+  return not (m and ok and open == false)
+end
 for n, v in pairs(SI) do
-  if type(v) == "table" and v.rarity ~= "Limited" and not v.incomeType and not v.hiddenAfter and (not ROLLABLE or ROLLABLE[n])
+  if type(v) == "table" and v.rarity ~= "Limited" and type(v.rarity) == "string" and tonumber(v.income) and not T.tierOpen(v.rarity) then T.gated = v.rarity
+  elseif type(v) == "table" and v.rarity ~= "Limited" and not v.incomeType and not v.hiddenAfter and (not ROLLABLE or ROLLABLE[n])
     and tonumber(v.income) and tonumber(v.income) > BESTINC then BEST, BESTINC, BESTNAME = key(n), tonumber(v.income), n end
 end
 T.BEST, T.BESTNAME = BEST, BESTNAME
@@ -99,6 +109,43 @@ if T.bestOnly and BEST then for k in pairs(GOOD) do GOOD[k] = nil end GOOD[BEST]
 -- getgenv().SAB_TEAM_BESTTIER = true puts the v70 tier back.
 local BESTRAR = BESTNAME and type(SI[BESTNAME]) == "table" and SI[BESTNAME].rarity or nil
 T.BESTRAR = BESTRAR
+-- UPDATE DAY. Every Saturday at 12:00 (Edmonton) since Nov 7 brought a new tier, 50x the old one.
+--  - T.tierNew: this load has a higher tier than the last one (SAB/tier_<name>.txt), for its first 48 h
+--  - T.tierLocked(): it cannot be rolled yet but for its lowest butter (LuckRange "rolls|top tier"): the first
+--    one has to finish waxing here
+--  - T.tierSoon(): from 36 h before the update until the new tier is in, or 6 h after it came without one: what
+--    is worth 50x tomorrow is kept - 2x cash potions (the bag's 24 limit still goes first), Golden Pulls, and
+--    the Snowflakes for them. With the new tier in, potions wait for a full stack by their own rule.
+-- Off: getgenv().SAB_TEAM_UPHOLD = false. Another time: getgenv().SAB_TEAM_UPDAY_AT = <unix time>.
+T.UPDAY_AT = tonumber(G.SAB_TEAM_UPDAY_AT) or 1798308000 -- Sat Dec 26 12:00 Edmonton, then every week
+T.UPDAY_BEFORE, T.UPDAY_AFTER = 36 * 3600, 6 * 3600
+function T.tierSoon(now)
+  if G.SAB_TEAM_UPHOLD == false then return false end
+  now = now or os.time()
+  local k = math.floor((now - (T.UPDAY_AT - T.UPDAY_BEFORE)) / 604800)
+  local at = T.UPDAY_AT + k * 604800
+  if k < 0 or now >= at + T.UPDAY_AFTER or (T.tierAt or 0) >= at - T.UPDAY_BEFORE then return false end
+  return true, at
+end
+do
+  local rank = 0
+  pcall(function() rank = tonumber(ARR.rankOf(BESTRAR)) or 0 end)
+  T.tierRank = rank
+  local f = "SAB/tier_" .. LP.Name .. ".txt"
+  local ok, txt = pcall(readfile, f)
+  local r0, at0 = tostring(ok and txt or ""):match("^(%d+) (%d+)")
+  r0, at0 = tonumber(r0), tonumber(at0) or 0
+  if rank > 0 and r0 and rank > r0 then at0 = os.time() end
+  if rank > 0 and (not r0 or rank > r0) then pcall(writefile, f, ("%d %d %s"):format(rank, at0, tostring(BESTNAME))) end
+  T.tierAt = at0
+  T.tierNew = at0 > 0 and os.time() - at0 < 48 * 3600
+end
+function T.tierLocked()
+  if not T.tierNew then return false end
+  local top = tonumber(tostring(LP:GetAttribute("LuckRange") or ""):match("|(%d+)"))
+  return top ~= nil and top < T.tierRank
+end
+function T.goldHold() return T.tierSoon() or T.tierLocked() end
 T.TIER = {}
 if T.bestOnly and BEST and BESTRAR and G.SAB_TEAM_BESTTIER == true then
   for n, v in pairs(SI) do
@@ -3393,7 +3440,11 @@ function T.derbyHooks()
     return ok and v == true
   end
   QX.pull = function(...)
-    if C.Quests and (QX.pullLeft or 0) > 0 then return oP(...) end -- a lever quest: CHURN's own
+    if C.Quests and (QX.pullLeft or 0) > 0 then -- a lever quest: CHURN's own
+      -- (Golden Pulls: a butter the farm wants is bought first, never pulled over)
+      if T.gold.run and T.pullWanted(padName()) then QX.nextAt = ((type(tick) == "function") and tick or os.clock)() + 1 return end
+      return oP(...)
+    end
     if not T.derbyPullOn() then return end
     local ok, e = pcall(T.derbyPull)
     if not ok then note("TEAM DERBY pull error: " .. tostring(e)) T.dp.nextAt = os.clock() + 10 end
@@ -4422,6 +4473,8 @@ function T.elfHooks()
     local r = orig(...)
     local e = T.elf.cur
     if e and e.kind == "pull" and e.left > 0 then QX.pullLeft = math.max(QX.pullLeft or 0, e.left) end
+    local g = T.goldLeft()
+    if g > 0 then QX.pullLeft = math.max(QX.pullLeft or 0, g) end
     return r
   end
 end
@@ -4561,6 +4614,20 @@ end
 -- With one ready, empty hands and a station free, CHURN's own quest pull (Auto Roll off, pull, Auto Roll on)
 -- is asked for that many pulls. Off: getgenv().SAB_TEAM_GOLD = false.
 T.gold = { at = 0, asked = 0 }
+-- (Dec 25, measured: 5 were asked for, 0-1 used a minute. QX.refresh counts the open quests again right before
+-- the first pull, finds none and sets pullLeft to 0: "Auto Roll ON (lever quests done)" 2-4 s later. And the
+-- golden butter left on the pad pauses the Auto Roll ("your x99 Luck Roll butter is waiting!") until the 18 s
+-- unstick pull: 32 instead of ~43 rolls a minute on the main all the while.) The run is now kept through the
+-- refresh, and one ordinary pull at its end rolls the last golden butter on (a wanted one is bought first).
+-- Old way: getgenv().SAB_TEAM_GOLDRUN = false.
+function T.goldLeft()
+  local R = T.gold.run
+  if not R then return 0 end
+  local QX = G.SAB and G.SAB.QX
+  local left = R.n - ((QX and QX.pulls or 0) - R.p0)
+  if left <= 0 or os.clock() > R.till or T.campFirst or not QX then T.gold.run = nil return 0 end
+  return left
+end
 if not T.pullWanted then -- (also in the fast Derby pulls)
 function T.pullWanted(pn)
   if not pn then return false end
@@ -4572,6 +4639,7 @@ end
 end
 function T.goldTick()
   if G.SAB_TEAM_GOLD == false or T.role ~= "main" or os.clock() < T.gold.at then return false end
+  if T.goldHold() then return false end -- (kept for the new tier: ~40% its best butter, the rest its other ones)
   T.gold.at = os.clock() + 15
   local SAB = G.SAB
   local QX = SAB and SAB.QX
@@ -4583,10 +4651,15 @@ function T.goldTick()
   local held = LP:GetAttribute("SquishyEquipped")
   local free = freeStations()
   if (held and held ~= "") or free < 1 or T.pullWanted(padName()) then return false end
-  QX.pullLeft = math.min(n, free, 5)
+  local use = math.min(n, free, 5)
+  QX.pullLeft = use
+  if G.SAB_TEAM_GOLDRUN ~= false then
+    QX.pullLeft = use + 1
+    T.gold.run = { n = use + 1, p0 = QX.pulls or 0, till = os.clock() + 60 }
+  end
   QX.nextAt = 0
   T.gold.at = os.clock() + 60
-  T.gold.asked = T.gold.asked + QX.pullLeft
+  T.gold.asked = T.gold.asked + use
   note(("TEAM GOLD: %d Golden Pull(s) ready - pulling the lever by hand"):format(n))
   return true
 end
@@ -4725,6 +4798,10 @@ function T.snowTick()
   end
   id, it = T.snowPlan(T.role, flakes, now, T.me)
   if not id then T.snow.msg = flakes .. " Snowflakes, " .. tostring(it or "saving") return false end
+  if tostring(id):find("^GoldenPull") and T.goldHold() and now < (tonumber(cfg.endsAt) or 0) - T.SNOW_LASTCALL then
+    T.snow.msg = flakes .. " Snowflakes - Golden Pulls are bought when the new tier can be rolled"
+    return false
+  end
   local rw = type(it.reward) == "table" and it.reward or {}
   -- (v96: a bought potion may land in the saved boosts and not run at once: none while one is saved)
   if (rw.kind == "potion" or tostring(id):find("^Potion")) and ((tonumber(LP:GetAttribute("DailyBoostEndsAt")) or 0) > now + 30
@@ -4933,7 +5010,7 @@ function T.boostPick(now)
   end)
   for _, b in ipairs(list) do
     local go = false
-    if b.kind == "potion" then go = (seat and share >= 0.8) or full
+    if b.kind == "potion" then go = (seat and share >= 0.8 and not T.tierSoon(now)) or full
     elseif b.kind == "luck" then go = full or (not T.campFirst and share < 0.95 and SAB ~= nil and SAB.S.running == true)
     elseif b.kind == "wax" or b.kind == "glaze" then go = full or waxing >= 12 end
     if go and ends[b.kind] and (tonumber(LP:GetAttribute(ends[b.kind])) or 0) <= now and os.clock() >= (T.bst.wait[b.kind] or 0) then return b end
@@ -5614,6 +5691,18 @@ end
 -- itself if it ever wakes (G.SAB_TEAM is no longer it).
 T.tickAt, T.stepName = os.clock(), "start"
 T.TEAM_URL = "https://raw.githubusercontent.com/FlamingClaw/sab-farm/dev/team.lua"
+-- a tier that was closed when this loaded has opened: loaded again with it as the best (asked every tick)
+function T.gateTick()
+  if not T.gated or not T.tierOpen(T.gated) or os.clock() < (T.gateAt or 0) then return false end
+  T.gateAt = os.clock() + 60
+  note("TEAM: the " .. T.gated .. " tier is open now - loading again for it")
+  task.spawn(function()
+    local ok, src = pcall(function() return game:HttpGet(T.TEAM_URL .. "?t=" .. math.floor(os.time())) end)
+    local f = ok and type(src) == "string" and #src > 1000 and loadstring(src)
+    if f then f() end
+  end)
+  return true
+end
 function T.stallStep()
   local quiet = os.clock() - (T.tickAt or os.clock())
   if quiet < 240 or G.SAB_TEAM_UNFREEZE == false then return false end
@@ -6232,6 +6321,7 @@ task.spawn(function()
       T.stepName = "T.islandsTick"
       local okIs, errIs = pcall(T.islandsTick)
       if not okIs then note("TEAM ISLANDS error: " .. tostring(errIs)) end
+      pcall(T.gateTick)
       T.stepName = "T.fpsTick"
       pcall(T.fpsTick)
       T.stepName = "T.ghostTick"

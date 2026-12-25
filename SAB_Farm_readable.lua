@@ -1,9 +1,9 @@
--- CHURN v43 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
+-- CHURN v44 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
 -- It buys ONLY the butters ticked in the BUTTERS tab (or what Auto Index / Best butter want), and it
 -- checks what is actually in your hands before waxing anything, so a butter someone gifts you is never
 -- placed. It never spends Robux: every Robux prompt is dropped while it runs. Limited butters are waxed
 -- only on CFG.MainAccount. With team.lua (loaded by altboot.lua) several accounts work as one team.
-local VERSION = "v43"
+local VERSION = "v44"
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local function toast(msg)
@@ -2251,6 +2251,9 @@ function TM.finishedOne(w, before)
     TM.finished = TM.finished + 1
     task.wait(6) -- (the butter lands ~3.7 s after; read after 2 s, a glazed one was logged as "no glaze" - Dec 25)
     local n, g, cnt, cap = TM.glazeCount()
+    -- (two finishes close together: the first one's glaze is not counted again for the second)
+    if before and TM.gSeen and TM.gSeen > before then before = TM.gSeen end
+    if n then TM.gSeen = n end
     if n and before and n > before then
         TM.glazed = TM.glazed + 1
         local kinds = {}
@@ -2261,14 +2264,14 @@ function TM.finishedOne(w, before)
             cnt and (" (stack " .. cnt .. "/" .. tostring(cap) .. ")") or ""))
     end
 end
--- (Dec 24) A help never takes a wax under 60 s (ClanConfig.help.leftSeconds), so nothing makes a wax jump
--- through the last 60 s: 20 s of glaze-team time (~15 s on the clock) is plenty for a switch that takes about
--- a second, and the farm team (money, luck, find) stays on ~20 s longer at every finish.
--- getgenv().SAB_GLAZELEAD = n for another cap, false = the setting as it is (45).
--- (Dec 24, measured 16:41-17:41 on six accounts: 71 waxes finished with the glaze team on (+26-30%), 3 came
--- out glazed - no more than without pets. Update 11 (Dec 19): "your pets' glaze boosts work while you're
--- away", and stations got a "GlazeAhead" label: the glaze looks decided when the butter is PLACED.)
--- getgenv().SAB_GLAZEPLACE = true: the glaze team is worn while placing instead of the wax team.
+-- The glaze is rolled ~3 s AFTER the station clears, when the butter lands on the stack (Dec 25, 151 short waxes on
+-- Trashgame6o9o: glaze team on 3 s after the finish 28 of 78 glazed, off then 2 of 73; on while placing but off at the
+-- landing 0 of 31; on at the finish but off at the landing 1 of 20). A help never takes a wax under 60 s
+-- (ClanConfig.help.leftSeconds). The team put on only once the station had cleared still made it (7 of 19), so 4 s of
+-- lead is plenty (a look every 0.25 s, the switch ~0.3 s), and the farm team (money, luck, find) stays on longer.
+-- getgenv().SAB_GLAZELEAD = n for another cap (20 = as before), false = the setting as it is (45).
+-- getgenv().SAB_GLAZEPLACE = true: the glaze team while placing instead of the wax team (does nothing: above).
+function TM.tail() return tonumber(genv.SAB_GLAZETAIL) or 7 end
 function TM.placeTeam()
     if genv.SAB_GLAZEPLACE == true and CFG.TeamGlaze ~= "" then return CFG.TeamGlaze end
     return CFG.TeamWax
@@ -2276,7 +2279,7 @@ end
 function TM.lead()
     local cap = genv.SAB_GLAZELEAD
     if cap == false then return CFG.GlazeLead end
-    return math.min(CFG.GlazeLead, tonumber(cap) or 20)
+    return math.min(CFG.GlazeLead, tonumber(cap) or 4)
 end
 function TM.tick()
     TM.list = TM.waxes()
@@ -2295,7 +2298,7 @@ function TM.tick()
             -- (Dec 25, measured with 59 short waxes: the glaze is rolled when the butter LANDS ON THE STACK, ~3.7 s
             -- after the station clears - glaze team on right then 14 of 30 glazed, off 1 of 29. It came off after
             -- 1.5 s, so nearly every roll was missed since Update 11.) Old: getgenv().SAB_GLAZETAIL = 1.5
-            TM.glazeFor, TM.afterUntil = nil, now() + (tonumber(genv.SAB_GLAZETAIL) or 7)
+            TM.glazeFor, TM.afterUntil = nil, now() + TM.tail()
             if not TM.done[g.id or "?"] then -- each wax is counted once
                 TM.done[g.id or "?"], TM.doneN = true, TM.doneN + 1
                 if TM.doneN > 400 then TM.done, TM.doneN = { [g.id or "?"] = true }, 1 end
@@ -2308,6 +2311,20 @@ function TM.tick()
             TM.later[g.id or "?"] = now() + 120
             note(("station %s is not finishing yet (%s left) - glaze team off again"):format(st.Name, TM.clock(g.ends - t)))
         end
+    end
+    -- a wax nobody was covering has finished (no countdown to read, two at once): its butter is still on the way.
+    -- Off: getgenv().SAB_GLAZEANY = false.
+    if CFG.TeamGlaze ~= "" and genv.SAB_GLAZEANY ~= false then
+        local run = {}
+        for _, w in ipairs(TM.list) do run[w.id or "?"] = w.st end
+        for id, st in pairs(TM.running or {}) do
+            if not run[id] and st.Parent and st:GetAttribute("PourId") == id then
+                run[id] = st -- still running, only its countdown cannot be read just now
+            elseif not run[id] and st.Parent then
+                TM.afterUntil = math.max(TM.afterUntil or 0, now() + TM.tail())
+            end
+        end
+        TM.running = run
     end
     if CFG.TeamGlaze ~= "" and not TM.glazeFor then
         local r = TM.speedRatio(CFG.TeamGlaze)

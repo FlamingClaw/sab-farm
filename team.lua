@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 106 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 107 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -5078,7 +5078,7 @@ end
 --    the same minutes pay several times more then - and only while sitting at the campfire event, the shortest
 --    first (2x on top of the fire's +250-300%: 10 min there are worth ~34 min anywhere else)
 --  - Lucky Pulls: while rolling and the stack still misses best butters
---  - Speedy Wax (+20%) / Golden Glaze (+5%): with 12+ waxes on
+--  - Speedy Wax (+20%): with 12+ waxes on; Golden Glaze (+5%): with 5+ waxes finishing while it runs
 --  - the bag holds 30: from 24 on, the kind there is most of goes at the next chance, wherever that is
 -- Off: SAB_TEAM_BOOSTS = false.
 T.bst = { at = 0, wait = {}, used = 0 }
@@ -5097,6 +5097,12 @@ function T.boostPick(now)
   local share = (tonumber(F.best) or 0) / math.max(1, tonumber(F.cap) or 150)
   local full = T.savedCount() >= T.BOOST_FULL
   local ends = { potion = "DailyBoostEndsAt", luck = "GuildPerkLuck", wax = "GuildPerkWax", glaze = "GuildPerkGlaze" }
+  -- (Dec 25: a glaze is rolled when the finished butter lands on the stack, so Golden Glaze counts for the waxes that
+  -- FINISH while it runs, not for those that are on. Off: SAB_TEAM_GLAZESOON = false.)
+  local wl = SAB and SAB.TM and SAB.TM.list
+  local soon = type(wl) == "table" and function(secs)
+    local n = 0 for _, w in ipairs(wl) do if (tonumber(w.ends) or math.huge) - now <= secs then n = n + 1 end end return n
+  end or nil
   local list = T.savedBoosts()
   table.sort(list, function(a, b) -- (the shortest first)
     local x, y = tonumber(a.id:match(":(%d+)")) or 0, tonumber(b.id:match(":(%d+)")) or 0
@@ -5106,6 +5112,8 @@ function T.boostPick(now)
     local go = false
     if b.kind == "potion" then go = (seat and share >= 0.8 and not T.tierSoon(now)) or full
     elseif b.kind == "luck" then go = full or (not T.campFirst and share < 0.95 and SAB ~= nil and SAB.S.running == true)
+    elseif b.kind == "glaze" and soon and G.SAB_TEAM_GLAZESOON ~= false then
+      go = full or soon((tonumber(b.id:match(":(%d+)")) or 15) * 60) >= 5
     elseif b.kind == "wax" or b.kind == "glaze" then go = full or waxing >= 12 end
     if go and ends[b.kind] and (tonumber(LP:GetAttribute(ends[b.kind])) or 0) <= now and os.clock() >= (T.bst.wait[b.kind] or 0) then return b end
   end

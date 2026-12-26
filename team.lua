@@ -4213,6 +4213,8 @@ function T.derbyHooks()
         if ok and v then return v end
       end
       if role == "away" then return T.awayScore(FU, list) end
+      -- (v114: the main wears its farm team all the time while the share runs - a Snail for its second Eagle)
+      if role == "farm" and T.role == "main" and not FU.dreaming and T.snailOn() then return oS(role, list, ...) + T.snailBonus(T.capOf(FU, list)) end
       -- (Dec 25: an account that shares a pet keeps it on in its glaze team too - worn ~27 s at every finish)
       if role == "glaze" and not FU.dreaming then return oS(role, list, ...) + T.socialBonus(list) end
       return oS(role, list, ...)
@@ -4242,7 +4244,7 @@ end
 -- the poorest accounts do the sharing. The Goldfish came off the main: its slot there is worth a Huge Kangaroo.)
 -- SAB_TEAM_SOCIAL_OLD = true: as before.
 T.SOCIAL = G.SAB_TEAM_SOCIAL_OLD == true and { FlamedYou2 = "BobaAxolotl", Lightning_God121 = "Elephant" }
-  or { Trashgame6o9o = "BobaAxolotl", Lightning_God121 = "Elephant", PINKYSAYSG = "Goldfish" }
+  or { Trashgame6o9o = "Swan", Lightning_God121 = "Elephant", PINKYSAYSG = "Goldfish" }
 -- What the others share with this account (attribute GuildPetGifts, lines "socialIncome|0.175|name|pet"; only the
 -- best one of a kind counts, one's own included). CHURN's team choice did not know: the main wore a Boba Axolotl and
 -- an Elephant of its own in its FULL team next to the alts' ones - two slots for nothing. Now a shared boost counts as
@@ -4258,7 +4260,10 @@ function T.shareTick()
   for line in tostring(LP:GetAttribute("GuildPetGifts") or ""):gmatch("[^\n]+") do
     local kind, v = line:match("^(social%a+)|([%d%.]+)|")
     v = tonumber(v)
-    if kind and v and v > 0 then Q.seen[kind] = { v = v, at = os.clock() } end
+    -- (v114: not the Triceratops. It is rolled when a butter is placed and only ever worn for those ~4 s, so what one
+    -- account shows then does nothing for the next one's placing - and it made five of six leave their own out:
+    -- head starts 50% instead of 67.5%.) Off: getgenv().SAB_TEAM_HSGIFT = true.
+    if kind and v and v > 0 and (kind ~= "socialHeadStart" or G.SAB_TEAM_HSGIFT == true) then Q.seen[kind] = { v = v, at = os.clock() } end
   end
   local cur, sig = {}, {}
   if G.SAB_TEAM_GIFTS ~= false then
@@ -4337,6 +4342,25 @@ function T.socialBonus(list)
   end
   return b
 end
+-- (v114) While the fixed Derby share runs, stations are what is short of best butters, not rolls: a Huge Snail (waxes of
+-- 1 h+ dry 35% faster, running ones too: measured Dec 26, 944 s left -> 699 s at once) goes in place of an Eagle.
+-- Only with 3 or more such waxes on the stations here; helped Legendaries (1875 s) get nothing from it.
+-- Off: getgenv().SAB_TEAM_SNAIL = false.
+T.LONGMIN, T.lm = 3, { at = -1e9, n = 0 }
+function T.longWaxes()
+  if os.clock() - T.lm.at < 20 then return T.lm.n end
+  T.lm.at = os.clock()
+  local n, P = 0, myPlot()
+  local ws = P and P:FindFirstChild("WaxStations")
+  for _, st in ipairs(ws and ws:GetChildren() or {}) do
+    local v = st:GetAttribute("HasSquishy") and SI[T.waxName(st) or ""]
+    if type(v) == "table" and (tonumber(v.waxDuration) or 0) >= 3600 then n = n + 1 end
+  end
+  T.lm.n = n
+  return n
+end
+function T.snailOn() return G.SAB_TEAM_SNAIL ~= false and T.dw.share == true and T.dw.on == true and T.longWaxes() >= T.LONGMIN end
+function T.snailBonus(cap, soc) return 0.6 * math.log((1 + cap("waxSpeed") + cap("longWax")) * (1 + (soc.socialWax or 0))) end
 function T.derbyScore(FU, list)
   local c, hc, cosmic = FU.caps(), FU.hcaps(), FU.cosmic()
   local s, soc, hk, cos = FU.stats(list)
@@ -4359,8 +4383,10 @@ function T.derbyScore(FU, list)
   -- Off: getgenv().SAB_TEAM_EAGLE = false.
   local base, w = 7, 0.2
   if G.SAB_TEAM_EAGLE == false then base, w = 1, 0.05 end
+  local snail = 0
+  if T.snailOn() then w, snail = 0.05, T.snailBonus(cap, soc) end
   local rolls = (base + cap("luck") + (s.luckyPull or 0) + (soc.socialLuck or 0)) * (1 + cap("newFind"))
-  return math.log(1 + cap("rollSpeed")) + 0.5 * math.log(money) + w * math.log(rolls) + T.socialBonus(list)
+  return math.log(1 + cap("rollSpeed")) + 0.5 * math.log(money) + w * math.log(rolls) + snail + T.socialBonus(list)
 end
 T.ar = { at = 0, stopAt = 0, pausedSince = nil }
 local function freeAutoRoll()

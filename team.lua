@@ -801,6 +801,8 @@ function T.shareBest(held)
   if T.askBest then return true, false end -- (kept for a guildmate's ask: askTick gives it)
   if eff > 0 then T.ds.stuck = nil return true, true end
   local to = T.role == "main" and T.pickAlt and T.pickAlt(BEST) or T.role == "alt" and ((T.takerFor and T.takerFor(BEST)) or (T.full and T.bestTaker and T.bestTaker())) or nil
+  -- (an alt's goes to the main; to another alt only from a full one - as T.heldUnstick and bestPass do it)
+  if to and T.role == "alt" and to.role ~= "main" then to = T.full and T.bestTaker and T.bestTaker() or nil end
   if to and (tonumber(to.free) or 0) <= 0 then to = nil end
   if not mine or to then T.ds.stuck = nil return mine or to ~= nil, false end
   -- (in hand and nobody has room: 8 s, then it takes a station here; the next best one's that frees goes to the share)
@@ -810,7 +812,8 @@ end
 function T.shareApply(C, held)
   if not BEST or T.dm.on then return end
   local keep, wax = T.shareBest(held)
-  if not keep then C.Targets[BEST] = nil end
+  -- (one in hand is always ticked: unticked, CHURN would sell it - a gift, an ask's answer, a taker that filled up)
+  if held and held ~= "" and key(held) == BEST then C.Targets[BEST] = true elseif not keep then C.Targets[BEST] = nil end
   if type(C.WaxOk) == "table" then
     if not wax then C.WaxOk[BEST] = nil
     elseif held and held ~= "" and key(held) == BEST then C.Targets[BEST], C.WaxOk[BEST] = true, true end
@@ -1080,7 +1083,7 @@ function T.derbyWax(C, held)
     only = pn and T.isDerbyWax(pn) and key(pn) or nil
     room = only ~= nil
   end
-  local want = room and (T.role == "main" or not T.campFirst) and (max or not T.askBest)
+  local want = room and (T.role == "main" or not T.campFirst) and (max or D.share or not T.askBest)
   -- (one already in hand still goes to a station, never sold on the way there)
   if mineHeld and real > 0 and (D.on or (D.heldOk or 0) > os.clock()) then want = true end
   D.want = want
@@ -1394,6 +1397,8 @@ local function altTick()
     if share then
       local W, _, wax = {}, T.shareBest(held)
       for k in pairs(Tg) do if k ~= BEST and not LIMITED[k] then W[k] = true end end
+      -- (what AUTO INDEX buys by itself: without this it stayed in hand for good)
+      for k in pairs(SAB.IX and SAB.IX.need or {}) do if ALL[k] and k ~= BEST and not LIMITED[k] then W[k] = true end end
       if wax then W[BEST] = true end
       C.WaxOk = W
     else C.WaxOk = nil end
@@ -4409,14 +4414,16 @@ function T.arUnstick()
   if arOn and LP:GetAttribute("AutoRollPaused") then U.pausedSince = U.pausedSince or os.clock() else U.pausedSince = nil end
   if pn and isLimited(pn) then return false end
   local wanted = pn and ((SAB.IX.want and SAB.IX.want(key(pn))) or SAB.CFG.Targets[key(pn)])
-  local stale = pn and U.padSince and os.clock() - U.padSince >= (wanted and 60 or T.dm.on and 4 or 20)
+  -- (v113: the share keeps the main's Auto Roll choices on with every station busy: one it has no station for is rolled past)
+  if wanted and T.dw.share and T.dw.on and key(pn) ~= BEST and select(2, T.freeStations()) <= 0 then wanted = false end
+  local stale = pn and U.padSince and os.clock() - U.padSince >= (wanted and 60 or (T.dm.on or (T.dw.share and T.dw.on)) and 4 or 20)
   local stopped = not wanted and U.pausedSince and os.clock() - U.pausedSince >= 8
   if not (stale or stopped) or os.clock() < U.at then return false end
   local held = LP:GetAttribute("SquishyEquipped")
   if held and held ~= "" then return false end
   local lp, w = SAB.QX.lever()
   if not (lp and w) then return false end
-  U.at = os.clock() + (T.dm.on and 4 or 15)
+  U.at = os.clock() + ((T.dm.on or (T.dw.share and T.dw.on)) and 4 or 15)
   SAB.S.running = false
   standUp()
   local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
@@ -7100,7 +7107,7 @@ function T.offTick()
       for _, t in ipairs(T.DW_TIERS) do for k in pairs(t.keys) do Cf.Targets[k] = nil end end
       local h = LP:GetAttribute("SquishyEquipped")
       if h and h ~= "" and T.isDerbyWax(h) then Cf.Targets[key(h)] = true end
-      if T.role == "alt" and BEST and type(Cf.WaxOk) == "table" and freeStations() > 0 then Cf.Targets[BEST] = true Cf.WaxOk[BEST] = true end
+      if BEST and type(Cf.WaxOk) == "table" and freeStations() > 0 then Cf.Targets[BEST] = true Cf.WaxOk[BEST] = true end
     end
     SAB.S.lastCollect = -1e9 -- (CHURN collects at its next step)
     if T.hist then T.hist.at = 0 end
@@ -7219,7 +7226,7 @@ task.spawn(function()
       local ok, err = pcall(T.role == "main" and mainTick or altTick)
       if T.role == "main" and G.SAB and G.SAB.CFG then
         local okD, errD = pcall(T.derbyWax, G.SAB.CFG, LP:GetAttribute("SquishyEquipped"))
-        if not okD and T.dw.err ~= tostring(errD) then T.dw.err, T.dw.on, T.dw.want = tostring(errD), false, false note("TEAM DERBY wax error: " .. T.dw.err) end
+        if not okD and T.dw.err ~= tostring(errD) then T.dw.err, T.dw.n, T.dw.on, T.dw.want = tostring(errD), 0, false, false note("TEAM DERBY wax error: " .. T.dw.err) end
       end
       if T.campFirst then
         -- (v59) the ticks above may have switched the campfire off for a job: it waits

@@ -833,10 +833,17 @@ function T.derbyShareN()
   if G.SAB_TEAM_DERBYSHARE == false or os.time() >= M.till then return 0, "no share set" end
   if type(dd) == "table" and dd.over == true then return 0, "the Derby is over" end
   local r = T.role == "main" and "main" or "alt"
-  local n = (T.derbyWaxCan() == true and (M.minefull or M[r .. "full"])) or M.mine or M[r] or 0
+  -- (an alt counts its waxing ones too: the last ones it needs are on the stations, no more are started)
+  local fullNow = T.derbyWaxCan() == true or (r == "alt" and T.full == true)
+  local n = (fullNow and (M.minefull or M[r .. "full"])) or M.mine or M[r] or 0
   local most = tonumber(LP:GetAttribute("WaxStations")) or 24
   if r == "main" then most = most - T.DS_MAINGLAZE end
   return math.max(0, math.min(n, most)), "share until " .. os.date("%b %d %H:%M", M.till)
+end
+-- an alt that is done with the best butter: every station of it waxes for points (T.setDerbyShare altfull)
+function T.shareAll()
+  local D = T.dw
+  return T.role == "alt" and T.full == true and D.share == true and D.on == true and (D.n or 0) >= (tonumber(LP:GetAttribute("WaxStations")) or 24)
 end
 -- a best butter now: may it be picked up (or kept), may it be waxed here?
 function T.shareBest(held)
@@ -848,6 +855,9 @@ function T.shareBest(held)
   -- (an alt's goes to the main; to another alt only from a full one - as T.heldUnstick and bestPass do it)
   if to and T.role == "alt" and to.role ~= "main" then to = T.full and T.bestTaker and T.bestTaker() or nil end
   if to and (tonumber(to.free) or 0) <= 0 then to = nil end
+  -- (v114: it is not bought for the others any more: they find more than their stations take, and one that comes too
+  -- late would block a station here for hours. One in hand still goes to them.)
+  if to and not mine and T.shareAll() then to = nil end
   if not mine or to then T.ds.stuck = nil return mine or to ~= nil, false end
   -- (in hand and nobody has room: 8 s, then it takes a station here; the next best one's that frees goes to the share)
   T.ds.stuck = T.ds.stuck or os.clock()
@@ -3965,6 +3975,7 @@ end
 -- the butter to ask for: the one the alts' levers bring most often (the others answer it fastest), never
 -- the best one, a Limited, or one anybody keeps
 local function askPick()
+  if T.shareAll() then return nil end -- (v114: no station for one any more)
   -- (v60: the best butter only - the user)
   if BESTNAME and not isLimited(BESTNAME) then return BESTNAME, T.ask.seen[BEST] or 0 end
   return nil
@@ -5531,7 +5542,29 @@ T.xmasCfg = XmasCfg
 -- a second one never overlaps the first.) getgenv().SAB_TEAM_SNOWPLAN = { main = "pulls" | "potions" |
 -- "none" | { ids }, alt = ..., <Name> = ... } overrides the lists.
 T.SNOW_LISTS = { potions = { "Potion60", "Potion30" }, pulls = { "GoldenPull5", "GoldenPull3", "GoldenPull1" }, none = {} }
-T.SNOW_DEFAULT = { main = "potions", alt = "pulls" }
+-- (v114, the user Dec 26 16:13: "make use of everything to come up with the best possible ... solution") Checked: all six
+-- wrap the day's 300 already. Spending: no potion is ever bought while one is saved (all have 13+), so the main buys
+-- Golden Pulls after its decorations too; a decoration that cannot be reached before the shop closes is not saved for
+-- (2,200 for the last one: ~1,500 would have been left over); and the pulls are bought when the next tier is in - now
+-- every station is busy and the best butters found are more than enough. In the shop's last 12 h they are bought
+-- whatever happened. Off: getgenv().SAB_TEAM_SNOWHOLD = false (pulls at once), SAB_TEAM_SNOWREACH = false.
+T.SNOW_DEFAULT = { main = "pulls", alt = "pulls" }
+T.SNOW_PULLCALL = 43200
+function T.snowHold(now)
+  local ends = T.xmasCfg and tonumber(T.xmasCfg.endsAt)
+  if not ends or now >= ends - T.SNOW_PULLCALL then return false end
+  if T.goldHold() then return true end
+  if G.SAB_TEAM_SNOWHOLD == false then return false end
+  local at = T.UPDAY_AT + math.ceil((now - T.UPDAY_AT) / 604800) * 604800 -- (the next Saturday's update)
+  return at < ends - T.SNOW_PULLCALL
+end
+-- can `price` still be reached before the shop closes? (300 from wrapping + 60 from the elf jobs a day)
+function T.snowReach(flakes, price, now)
+  local ends = T.xmasCfg and tonumber(T.xmasCfg.endsAt)
+  if not ends or G.SAB_TEAM_SNOWREACH == false then return true end
+  local days = math.max(0, math.floor((ends - 1) / 86400) - math.floor(now / 86400))
+  return flakes + days * 400 >= price
+end
 T.SNOW_LASTCALL = 86400
 local SNOW_UNITS = { Potion60 = 60, Potion30 = 30, GoldenPull5 = 5, GoldenPull3 = 3, GoldenPull1 = 1 }
 function T.snowList(role, who)
@@ -5600,6 +5633,7 @@ function T.decorPick(flakes, now, st)
   end
   if not best then return nil end
   if flakes >= tonumber(best.it.price) then return best.id, best.it end
+  if not T.snowReach(flakes, tonumber(best.it.price), now) then return nil end
   return nil, ("saving for the decoration %s (%d/%d)"):format(tostring(best.it.name or best.id), flakes, tonumber(best.it.price))
 end
 function T.snowTick()
@@ -5642,7 +5676,7 @@ function T.snowTick()
   end
   id, it = T.snowPlan(T.role, flakes, now, T.me)
   if not id then T.snow.msg = flakes .. " Snowflakes, " .. tostring(it or "saving") return false end
-  if tostring(id):find("^GoldenPull") and T.goldHold() and now < (tonumber(cfg.endsAt) or 0) - T.SNOW_LASTCALL then
+  if tostring(id):find("^GoldenPull") and T.snowHold(now) then
     T.snow.msg = flakes .. " Snowflakes - Golden Pulls are bought when the new tier can be rolled"
     return false
   end

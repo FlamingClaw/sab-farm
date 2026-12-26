@@ -997,7 +997,7 @@ function T.derbyWax(C, held)
     if n ~= D.n or (n > 0) ~= D.on then
       if D.on ~= (n > 0) then
         D.on = n > 0
-        note((n > 0 and T.role == "main") and ("TEAM DERBY: %s butters wax on my idle stations for help points now (%s)"):format(T.DW_TIERS[D.tier].rar, D.why) or n > 0 and ("TEAM DERBY: %d of my stations wax %s butters for help points now (%s)"):format(n, T.DW_TIERS[D.tier].rar, D.why)
+        note((n > 0 and T.role == "main" and not max) and ("TEAM DERBY: %s butters wax on my idle stations for help points now (%s)"):format(T.DW_TIERS[D.tier].rar, D.why) or n > 0 and ("TEAM DERBY: %d of my stations wax %s butters for help points now (%s)"):format(n, T.DW_TIERS[D.tier].rar, D.why)
           or ("TEAM DERBY: back to the best butter only (%s) - %d waxed, %d helps"):format(D.why, D.placed, D.helped))
       end
       D.n = (T.role == "main" and not max) and 0 or n -- (the main sets none aside, but all in)
@@ -1339,7 +1339,7 @@ local function altTick()
   -- the campfire seat holds every walking job: up while quests are open or a gift waits for a station
   -- anything in hand (a gift to wax or to sell) needs the account on its feet
   local gWalk = Cn.inClan and ((Cn.left.pull or 0) + (Cn.left.give or 0) + (Cn.left.giveTo or 0) + (Cn.left.buy or 0)) > 0
-  local wantUp = (P.live and P.open > 0) or (held ~= nil and held ~= "") or gWalk
+  local wantUp = T.dm.on or (P.live and P.open > 0) or (held ~= nil and held ~= "") or gWalk
   if wantUp then
     if C.Campfire then C.Campfire = false end
     if seated() then standUp() end
@@ -1350,6 +1350,7 @@ local function altTick()
   T.mode = (T.bestOnly and ("best only: " .. tostring(BEST) .. (full and (" (my stack is full of them: " .. F.best .. "/" .. F.cap .. (T.glazeHere and ", glaze-farming them here: the main's stations are all busy)" or ", none waxed here)")) or (T.starter and " (new account: climbing with the best butter it can afford, the team sends the best one)" or ""))) or ((P.need or guildLate) and "keep+wax (quest)" or "sell (pulls go on)")) .. (giftWaiting and (C.Targets[key(held)] and ", gift to wax" or ", gift to sell") or "")
     .. (wantUp and ", campfire waits" or ", campfire on")
     .. (T.dw.n > 0 and (" | Derby waxes %d/%d"):format(T.dw.live or 0, T.dw.n) or "")
+  if T.dm.on then T.mode = ("ALL IN for the Derby until %s: %d stations wax for help points"):format(os.date("%H:%M", T.dm.till), T.dw.live or 0) end
 end
 
 T.altTick = altTick
@@ -1787,7 +1788,7 @@ T.padHold = padHold
 local function bestPass()
   -- (v60) an open ask for the best butter takes it first (askTick): nothing passed or held here
   if T.role == "alt" and T.askBestOpen and T.askBestOpen() then return false end
-  if T.role ~= "alt" or not (T.bestOnly and BEST) or not T.full or T.dropBest then padHold(false) return false end
+  if T.role ~= "alt" or not (T.bestOnly and BEST) or not T.full or T.dropBest or T.dm.on then padHold(false) return false end
   -- (v59) glaze-farmed here: bought and placed by CHURN, unless an alt still short of them can take it
   -- (v79: its own free stations come first - CHURN buys and waxes it here; passing only with none free)
   if T.glazeHere and (G.SAB_TEAM_ALTGLAZE_MAINFIRST ~= true or not pickAlt(BEST)) then padHold(false) return false end

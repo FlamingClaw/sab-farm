@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 110 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 111 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1879,8 +1879,60 @@ function T.holdPullStep()
   T.hu.pulls = T.hu.pulls + 1
   return true
 end
+-- (v111, the user Dec 26 04:02: "Yeah for main do that feature where it gets up places and comes back") At the campfire
+-- the main's Auto Roll runs on, but it stops on a best butter and the seat holds the main: no rolls until the fire is
+-- out (03:03:14-03:08:02, again 04:03:42). So with a station free it stands up; CHURN's own steps then buy it, wax it
+-- and sit down again (T.campFirst keeps CFG.Campfire on, and CHURN sits before it helps or collects). Tried live
+-- 04:05:34: seated again after 4.0 s, +300% back, rolls on. With no station free it stays seated: the hands would be
+-- full and the rolls would stop all the same. Off: getgenv().SAB_TEAM_CAMPTRIP = false.
+T.trip = { n = 0, at = -1e9, bad = 0, padAt = nil, pad = nil }
+function T.campTrip()
+  local X, SAB = T.trip, G.SAB
+  if T.role ~= "main" or G.SAB_TEAM_CAMPTRIP == false or not T.campFirst or T.tr.active or T.paused or (T.off and T.off.on) then
+    X.pad, X.padAt = nil, nil
+    if not T.campFirst then X.bad, X.out = 0, nil end
+    return false
+  end
+  local S, CF = SAB and SAB.S, SAB and SAB.CF
+  if not (S and CF and S.running) or S.busy then return false end
+  if not workspace:FindFirstChild("NightSeats") then return false end
+  local now = os.clock()
+  if X.out then -- up: back on the log?
+    if seated() then X.out, X.bad = nil, 0
+    elseif now - X.out > 30 then -- (not back after 30 s: CHURN tries again by itself; two of those and it stays down)
+      X.out, X.bad, CF.nextAt = nil, X.bad + 1, 0
+      note("TEAM CAMPFIRE: not back on the log after 30 s")
+    end
+    return false
+  end
+  if not seated() or X.bad >= 2 or now - X.at < 6 then return false end
+  local held = LP:GetAttribute("SquishyEquipped")
+  if held == "" then held = nil end
+  local what
+  if held then -- (sat down with one in hand: the glaze pets were on when it was to be placed)
+    if key(held) ~= BEST and not isLimited(held) then return false end
+    what = held
+  else
+    local pn = padName()
+    if not pn or pn ~= T.rollWanted() or T.isDerbyWax(pn) then X.pad, X.padAt = nil, nil return false end
+    local b, price = buyPrompt(), SI[pn] and tonumber(SI[pn].price)
+    if not (b and b.Enabled and price and money() >= price) then return false end -- (never short of the money)
+    what = pn
+  end
+  local _, real = freeStations()
+  if real <= 0 or (SAB.TM and SAB.TM.glazeSoon and SAB.TM.glazeSoon()) then return false end
+  if X.pad ~= what then X.pad, X.padAt = what, now return false end -- (seen twice, 0.5 s apart)
+  X.pad, X.padAt = nil, nil
+  X.at, X.out, X.n = now, now, X.n + 1
+  CF.sitAt, CF.nextAt = nil, 0 -- (meant: not counted as a lost seat - CHURN leaves the fire after four)
+  standUp(true)
+  note(("TEAM CAMPFIRE: up for the %s, then back to the log"):format(tostring(what)))
+  return true
+end
 function T.holdPullLoop()
   while T.alive and G.SAB_TEAM == T do
+    local okT, errT = pcall(T.campTrip)
+    if not okT and T.trip.err ~= tostring(errT) then T.trip.err = tostring(errT) note("TEAM CAMPFIRE error: " .. T.trip.err) end
     local ok, did = pcall(T.holdPullStep)
     task.wait((ok and did) and 0.15 or 0.5)
   end

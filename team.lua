@@ -954,7 +954,7 @@ function T.derbyWaxPlan()
   if T.derbyMax() then return tonumber(LP:GetAttribute("WaxStations")) or 24, "all in until " .. os.date("%H:%M", T.dm.till) end
   if tonumber(sw) then return math.max(0, math.min(T.DW_MAX, math.floor(tonumber(sw)))), "set by hand" end
   if not H then return 0, "no Derby" end
-  return T.derbyWaxNeed(dd, H, os.time(), alts, D.on == true)
+  return T.derbyWaxNeed(dd, H, os.time(), alts, D.on == true and D.max ~= true)
 end
 -- may another one be bought now? An alt: while one of its set-aside stations is without one. The main (the user, Dec 25
 -- 18:14: "i dont mind if the main also has to hop on this method ... just make sure there are still dedicated stations
@@ -1053,6 +1053,10 @@ function T.derbyWax(C, held)
     local need = G.SAB.IX and G.SAB.IX.need or {}
     for k in pairs(T.derbyWaxKeys()) do if need[k] == nil and k ~= hk and not (want and k == only) then C.Targets[k] = nil end end
   end
+  if max then -- (slower ones ticked while more stations were free)
+    local need, now = G.SAB.IX and G.SAB.IX.need or {}, want and T.derbyWaxKeys() or {}
+    for _, t in ipairs(T.DW_TIERS) do for k in pairs(t.keys) do if not now[k] and k ~= hk and need[k] == nil then C.Targets[k] = nil end end end
+  end
   T.derbyWaxGuard()
   if T.role == "main" and D.on and not max then T.mode = tostring(T.mode) .. (" | Derby waxes on idle stations: %d"):format(live) end
   if max then T.mode = ("ALL IN for the Derby until %s: %d stations wax for help points"):format(os.date("%H:%M", T.dm.till), live) end
@@ -1065,6 +1069,10 @@ function T.derbyWaxGuard()
   local D = T.dw
   local SAB = G.SAB
   local C = SAB and SAB.CFG
+  if C and T.dm.on and BEST and (LP:GetAttribute("SquishyEquipped") or "") == "" then -- (the best one in hand is placed: no other)
+    C.Targets[BEST] = nil
+    if type(C.WaxOk) == "table" then C.WaxOk[BEST] = nil end
+  end
   if C and (T.role == "main" or D.n <= 0) and D.want and (LP:GetAttribute("SquishyEquipped") or "") == ""
     and not (T.role == "main" and T.derbyWaxRoom(T.derbyWaxLive(), select(2, freeStations()))) then
     D.want = false -- (the rule is off and the last one left the hand: no other one is bought before the next tick)
@@ -2062,7 +2070,8 @@ local function mainTick()
   -- own index still misses (CHURN's AUTO INDEX) - no other butter of the best tier, no index butters for
   -- the alts. getgenv().SAB_TEAM_MAINFEEDIDX = true: the old feeding of the alts' index.
   local need = SAB.IX and SAB.IX.need or {}
-  local function mainKeeps(k) return k == BEST or LIMITED[k] or need[k] ~= nil or (T.dw.on and T.dw.want and T.isDerbyWax(k)) end
+  local noBest = T.dm.on and not (held and key(held) == BEST) -- (all in: only one already in hand)
+  local function mainKeeps(k) return (k == BEST and not noBest) or LIMITED[k] or need[k] ~= nil or (T.dw.on and T.dw.want and T.isDerbyWax(k)) end
   T.mainKeeps = mainKeeps
   local feedIdx = G.SAB_TEAM_MAINFEEDIDX == true
   for k in pairs(GOOD) do if (mainKeeps(k) or not T.bestOnly) and not (T.feed.soldNote and held and key(held) == k) then C.Targets[k] = true end end
@@ -2142,12 +2151,12 @@ local function mainTick()
     -- index (CHURN's AUTO INDEX keeps it: waxed once)
     local W = {}
     T.paused = T.waxPause()
-    if BEST and (mainFirst or not sushiRoom) and not T.paused then W[BEST] = true end
+    if BEST and (mainFirst or not sushiRoom) and not T.paused and not noBest then W[BEST] = true end
     for k in pairs(SAB.IX and SAB.IX.need or {}) do if ALL[k] then W[k] = true end end
     C.WaxOk = W
     -- its own index too (every row is +1% income): one of each waxed once, only while a station is free
     -- (with none free CHURN would buy one with nowhere to put it)
-    C.AutoIndex = myFree > 0
+    C.AutoIndex = myFree > 0 or T.dm.on -- (off, CHURN never sends the ticks to the game's Auto Roll: IX.on)
   end
   local changed = false
   local takers, poor = {}, false
@@ -6998,6 +7007,10 @@ function T.offTick()
   if not O.prep then
     O.prep = os.clock()
     T.up.dailyAt = 0
+    if T.dm.on then -- (nothing asks T.derbyMax from here on)
+      T.dm.on = false
+      if T.role == "main" and BEST then SAB.CFG.Targets[BEST] = true if type(SAB.CFG.WaxOk) == "table" then SAB.CFG.WaxOk[BEST] = true end end
+    end
     if T.dw.on then -- (altTick does not run from here on: the stations given back now)
       T.dw.n, T.dw.on, T.dw.want, T.dw.why, T.dw.msg = 0, false, false, "paused", "off - paused"
       local Cf = SAB.CFG
@@ -7089,6 +7102,7 @@ task.spawn(function()
       local U = SAB.U
       if U and U.alt and U.alt.Visible then pcall(T.paint) end
     elseif SAB and SAB.S and SAB.S.alive then
+      if T.dm.on then pcall(T.derbyMax) end -- (its end is seen here too, whatever else pauses)
       T.campFirst = G.SAB_TEAM_CAMPFIRST ~= false and not T.dm.on and workspace:FindFirstChild("NightSeats") ~= nil and not T.tr.active
       if T.campFirst and not T.campNoted then T.campNoted = true note("TEAM: campfire event - everyone to the campfire (+cash for every camper)") end
       if not T.campFirst then T.campNoted = nil end

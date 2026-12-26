@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 111 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 112 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -728,9 +728,51 @@ do
   end
   table.sort(T.DW_TIERS, function(a, b) if a.secs ~= b.secs then return a.secs < b.secs end return a.rar < b.rar end)
 end
-function T.derbyWaxKeys() local t = T.DW_TIERS[T.dw.tier] return t and t.keys or {} end
+-- (v112) ALL IN FOR THE DERBY until a set time. The user, Dec 26 05:05: "run the legendary wax rule on alts and also do
+-- main. Because it's already almost admin abuse so farming glaze there's no point for that. So just farm derby points
+-- as much as we can until the admin abuse and [after] that we go back to maximum progression/farm mode".
+-- One small file all six accounts read (it outlives a rejoin): SAB/team_derbymax.txt = "until=<unix time>". While it runs,
+-- on every account with a full stack, the main too: every station that frees up waxes a butter for help points, no new
+-- best butters, no glaze pets, no campfire, the main on its roll-speed team. It ends by itself at that time, and at
+-- once on an account whose stack is no longer full of the best (a new tier came). Stop it sooner: T.setDerbyMax(0) on
+-- one account. Off for one account: getgenv().SAB_TEAM_DERBYMAX = false.
+T.DMFILE = "SAB/team_derbymax.txt"
+T.dm = { at = -1e9, till = 0, on = false }
+function T.setDerbyMax(t)
+  pcall(writefile, T.DMFILE, (tonumber(t) or 0) > 0 and ("until=%d by=%s"):format(t, T.me) or "")
+  T.dm.at = -1e9
+end
+function T.derbyMax()
+  local M = T.dm
+  if os.clock() - M.at >= 5 then
+    M.at = os.clock()
+    local ok, b = pcall(readfile, T.DMFILE)
+    M.till = tonumber(tostring(ok and b or ""):match("until=(%d+)")) or 0
+  end
+  local dd = T.clan.derby
+  local on = G.SAB_TEAM_DERBYMAX ~= false and G.SAB_TEAM_DERBYWAX ~= false and os.time() < M.till
+    and T.clan.inClan == true and not (type(dd) == "table" and dd.over == true) and T.derbyWaxCan() == true
+  if on ~= M.on then
+    M.on = on
+    T.dw.at, T.dw.lessSince = -1e9, nil
+    note(on and ("TEAM DERBY: all in for Derby points until %s"):format(os.date("%H:%M", M.till)) or "TEAM DERBY: all in is over - farming as before")
+  end
+  return on
+end
+function T.derbyWaxKeys()
+  -- (all in: a rarity that waxes longer earns the same 36 points - better than an empty station)
+  if T.dm.on then
+    local _, real = T.freeStations()
+    local out = {}
+    for i, t in ipairs(T.DW_TIERS) do
+      if t.secs <= T.DW_SLOWEST and (i <= T.dw.tier or real >= 4 * (i - T.dw.tier)) then for k, n in pairs(t.keys) do out[k] = n end end
+    end
+    return out
+  end
+  local t = T.DW_TIERS[T.dw.tier] return t and t.keys or {} end
 function T.isDerbyWax(n) -- (any tier of them: one placed before the tier went up is still one)
   if n == nil or n == "" then return false end
+  if T.dm.on then return T.maybeDerbyWax(n) end
   local k = key(n)
   for i = 1, T.dw.tier do if T.DW_TIERS[i] and T.DW_TIERS[i].keys[k] then return true end end
   return false
@@ -909,6 +951,7 @@ function T.derbyWaxPlan()
   end
   local H = type(dd) == "table" and T.derbyWaxSample(dd, os.time(), w) or nil
   if not can then return 0, why end
+  if T.derbyMax() then return tonumber(LP:GetAttribute("WaxStations")) or 24, "all in until " .. os.date("%H:%M", T.dm.till) end
   if tonumber(sw) then return math.max(0, math.min(T.DW_MAX, math.floor(tonumber(sw)))), "set by hand" end
   if not H then return 0, "no Derby" end
   return T.derbyWaxNeed(dd, H, os.time(), alts, D.on == true)
@@ -924,6 +967,7 @@ function T.derbyWaxRoom(live, real)
   if T.role == "main" then
     if T.feed.limPause then return false end
     for _, s in ipairs(T.peers()) do if s.fresh and isLimited(s.holding) then return false end end
+    if T.dm.on then return live < D.n and real > 0 end
     if live < T.DW_MAINMAX and real > T.DW_MAINKEEP + 1 then return true end
     -- (its Auto Roll stopped on one just now: that one is still taken, or the rolls would wait on the pad)
     -- (that one only, and never one of the two kept free)
@@ -936,6 +980,7 @@ end
 -- called at the end of altTick (the main: after mainTick), after the targets are set (they are made anew every tick)
 function T.derbyWax(C, held)
   local D = T.dw
+  local max = T.derbyMax()
   T.derbyWaxLive()
   T.derbyWaxCount()
   if os.clock() - D.at >= 30 or not T.derbyWaxCan() or tonumber(G.SAB_TEAM_DERBYWAX) or G.SAB_TEAM_DERBYWAX == false then
@@ -944,17 +989,18 @@ function T.derbyWax(C, held)
     if not ok then if D.err ~= tostring(n) then D.err = tostring(n) note("TEAM DERBY wax error: " .. D.err) end n, why = 0, "error" end
     D.why = tostring(why or "")
     -- more at once, fewer only after 10 min of asking for fewer; off by itself: at once when it may not be here
-    if n < D.n and n > 0 and T.role ~= "main" then
+    if n < D.n and n > 0 and T.role ~= "main" and max == D.max then
       D.lessSince = D.lessSince or os.clock()
       if os.clock() - D.lessSince < 600 then n = D.n end
     else D.lessSince = nil end
+    D.max = max
     if n ~= D.n or (n > 0) ~= D.on then
       if D.on ~= (n > 0) then
         D.on = n > 0
         note((n > 0 and T.role == "main") and ("TEAM DERBY: %s butters wax on my idle stations for help points now (%s)"):format(T.DW_TIERS[D.tier].rar, D.why) or n > 0 and ("TEAM DERBY: %d of my stations wax %s butters for help points now (%s)"):format(n, T.DW_TIERS[D.tier].rar, D.why)
           or ("TEAM DERBY: back to the best butter only (%s) - %d waxed, %d helps"):format(D.why, D.placed, D.helped))
       end
-      D.n = T.role == "main" and 0 or n -- (the main sets none aside)
+      D.n = (T.role == "main" and not max) and 0 or n -- (the main sets none aside, but all in)
     end
   end
   local eff, real = freeStations()
@@ -968,7 +1014,7 @@ function T.derbyWax(C, held)
     only = pn and T.isDerbyWax(pn) and key(pn) or nil
     room = only ~= nil
   end
-  local want = room and (T.role == "main" or not T.campFirst) and not T.askBest
+  local want = room and (T.role == "main" or not T.campFirst) and (max or not T.askBest)
   -- (one already in hand still goes to a station, never sold on the way there)
   if mineHeld and real > 0 and (D.on or (D.heldOk or 0) > os.clock()) then want = true end
   D.want = want
@@ -988,13 +1034,29 @@ function T.derbyWax(C, held)
       if seated() then standUp() end
     end
   end
+  if max and BEST then -- (no new best butters: hours on a station; one already in hand goes to the next free one)
+    if hk == BEST then
+      if real > 0 then
+        C.Targets[BEST] = true
+        if type(C.WaxOk) == "table" then C.WaxOk[BEST] = true end
+      end
+    else
+      C.Targets[BEST] = nil
+      if type(C.WaxOk) == "table" then C.WaxOk[BEST] = nil end
+    end
+  end
+  if max then
+    if C.Campfire then C.Campfire = false end
+    if seated() then standUp(true) end
+  end
   if T.role == "main" and (only or not (room and want)) then -- (mainTick kept them for the tick before)
     local need = G.SAB.IX and G.SAB.IX.need or {}
     for k in pairs(T.derbyWaxKeys()) do if need[k] == nil and k ~= hk and not (want and k == only) then C.Targets[k] = nil end end
   end
   T.derbyWaxGuard()
-  if T.role == "main" and D.on then T.mode = tostring(T.mode) .. (" | Derby waxes on idle stations: %d"):format(live) end
-  D.msg = (D.on and T.role == "main") and ("on: %d idle stations wax %s | %d waxed, %d helps | %s"):format(live, T.DW_TIERS[D.tier].rar, D.placed, D.helped, D.why) or D.n > 0 and ("%d of %d stations wax %s | %d waxed, %d helps | %s"):format(live, D.n, T.DW_TIERS[D.tier].rar, D.placed, D.helped, D.why) or ("off - " .. D.why)
+  if T.role == "main" and D.on and not max then T.mode = tostring(T.mode) .. (" | Derby waxes on idle stations: %d"):format(live) end
+  if max then T.mode = ("ALL IN for the Derby until %s: %d stations wax for help points"):format(os.date("%H:%M", T.dm.till), live) end
+  D.msg = (D.on and T.role == "main" and not max) and ("on: %d idle stations wax %s | %d waxed, %d helps | %s"):format(live, T.DW_TIERS[D.tier].rar, D.placed, D.helped, D.why) or D.n > 0 and ("%d of %d stations wax %s | %d waxed, %d helps | %s"):format(live, D.n, T.DW_TIERS[D.tier].rar, D.placed, D.helped, D.why) or ("off - " .. D.why)
   D.live = live
   return want
 end
@@ -1010,7 +1072,7 @@ function T.derbyWaxGuard()
   end
   if not C or T.role ~= "alt" or D.n <= 0 or not C.NoWax or type(C.WaxOk) ~= "table" then return end
   local held = LP:GetAttribute("SquishyEquipped")
-  if BEST then
+  if BEST and not T.dm.on then
     local eff, real = freeStations()
     if eff <= 0 then
       -- a best butter in hand is never sold, nor kept there for want of the stations set aside: nobody takes it
@@ -1037,7 +1099,9 @@ function T.derbyWaxHooks()
   TM._origWaxes = TM._origWaxes or TM.waxes
   TM.waxes = function(...)
     local L = TM._origWaxes(...)
-    if G.SAB_TEAM ~= T or T.dw.seen == 0 then return L end
+    if G.SAB_TEAM ~= T then return L end
+    if T.dm.on then TM.running, TM.glazeFor, TM.afterUntil = {}, nil, 0 return {} end -- (all in: no glaze pets at all)
+    if T.dw.seen == 0 then return L end
     local out = {}
     for _, w in ipairs(L) do
       if T.isDerbyWax(w.name) and T.dw.ids[tostring(w.id or "")] then
@@ -1045,6 +1109,14 @@ function T.derbyWaxHooks()
       else out[#out + 1] = w end
     end
     return out
+  end
+  -- (all in: the main keeps its roll-speed team on with every station busy)
+  if TM.allBusy then
+    TM._origAllBusy = TM._origAllBusy or TM.allBusy
+    TM.allBusy = function(...)
+      if G.SAB_TEAM == T and T.dm.on and T.role == "main" then return false end
+      return TM._origAllBusy(...)
+    end
   end
   -- 2) who helps what first: the main's, then best butters, then these (v109's first draft kept the main from helping
   --   them; the user, Dec 25 18:14, does not mind)
@@ -3970,7 +4042,10 @@ function T.derbyHooks()
     if not ok then note("TEAM DERBY pull error: " .. tostring(e)) T.dp.nextAt = os.clock() + 10 end
   end
   -- (v59: the campfire comes first again - the user, Dec 10; CF.due is CHURN's own)
-  CF.due = function(...) return oCF(...) end
+  CF.due = function(...)
+    if G.SAB_TEAM == T and T.dm.on then CF.msg = "all in for the Derby: no campfire" return false end
+    return oCF(...)
+  end
   -- (v58) the pets a full alt wears between placements: roll speed first (Derby pulls), then income,
   -- a little luck (the user: "huge whale + some luck or whatever makes most sense"). A full alt has
   -- nothing left to wax, so its luck / wax-speed team bought it nothing. Only for choosing what it
@@ -4241,14 +4316,14 @@ function T.arUnstick()
   if arOn and LP:GetAttribute("AutoRollPaused") then U.pausedSince = U.pausedSince or os.clock() else U.pausedSince = nil end
   if pn and isLimited(pn) then return false end
   local wanted = pn and ((SAB.IX.want and SAB.IX.want(key(pn))) or SAB.CFG.Targets[key(pn)])
-  local stale = pn and U.padSince and os.clock() - U.padSince >= (wanted and 60 or 20)
+  local stale = pn and U.padSince and os.clock() - U.padSince >= (wanted and 60 or T.dm.on and 4 or 20)
   local stopped = not wanted and U.pausedSince and os.clock() - U.pausedSince >= 8
   if not (stale or stopped) or os.clock() < U.at then return false end
   local held = LP:GetAttribute("SquishyEquipped")
   if held and held ~= "" then return false end
   local lp, w = SAB.QX.lever()
   if not (lp and w) then return false end
-  U.at = os.clock() + 15
+  U.at = os.clock() + (T.dm.on and 4 or 15)
   SAB.S.running = false
   standUp()
   local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
@@ -7013,7 +7088,7 @@ task.spawn(function()
       local U = SAB.U
       if U and U.alt and U.alt.Visible then pcall(T.paint) end
     elseif SAB and SAB.S and SAB.S.alive then
-      T.campFirst = G.SAB_TEAM_CAMPFIRST ~= false and workspace:FindFirstChild("NightSeats") ~= nil and not T.tr.active
+      T.campFirst = G.SAB_TEAM_CAMPFIRST ~= false and not T.dm.on and workspace:FindFirstChild("NightSeats") ~= nil and not T.tr.active
       if T.campFirst and not T.campNoted then T.campNoted = true note("TEAM: campfire event - everyone to the campfire (+cash for every camper)") end
       if not T.campFirst then T.campNoted = nil end
       T.stepName = "passState"

@@ -690,7 +690,7 @@ T.fillWatch = fillWatch
 --   (ClanConfig.help.minSeconds 600). The lowest rarity over that is Legendary (1875 s; Epic 375 s gives nothing):
 --   measured 281-295 s on the station with the wax team and 3 helps, a best butter ~3 h.
 -- WHEN: only in the last hours of a Derby this guild would otherwise finish outside the places that move up (top 2),
---   and only if these waxes can still change that (T.derbyWaxNeed). Off again once the place is safe without them,
+--   or second with the first place within reach, and only if these waxes can still change that (T.derbyWaxNeed). Off again once the place is safe without them,
 --   when the Derby ends, and at once when the stack is no longer full of the best (a new tier).
 -- WHO: alts whose stack IS full of the best butter (in it, not just waxing). Never the main: it does not pull, wax, get
 --   or help one. Alts help the main's waxes first, then best butters, then these.
@@ -703,7 +703,7 @@ T.DW_MIN, T.DW_MAX = 3, 8   -- stations: no more than a third of the 24
 T.DW_PER = 280              -- Derby points an hour one station adds, the lever pulls it costs taken off
 T.DW_LAST = 6 * 3600        -- the last 6 h; sooner only when 6 h would not be enough
 T.DW_EARLY = 24 * 3600
-T.dw = { n = 0, ids = {}, wh = {}, seen = 0, placed = 0, helped = 0, tier = 1, bad = 0, msg = "off", why = "", at = -1e9, onAt = nil, offSince = nil }
+T.dw = { n = 0, ids = {}, seen = 0, placed = 0, helped = 0, tier = 1, bad = 0, msg = "off", why = "", at = -1e9, onAt = nil, offSince = nil }
 -- the rarities whose waxes can be helped, fastest first
 T.DW_TIERS = {}
 do
@@ -810,10 +810,17 @@ function T.derbyWaxSample(dd, now, waxPts)
   for _, x in ipairs(type(dd.standings) == "table" and dd.standings or {}) do
     if x.me then own = tonumber(x.s) or own elseif x.id or x.nm then oth[tostring(x.id or x.nm)] = tonumber(x.s) end
   end
-  if not own then return H end
+  if not own or next(oth) == nil then return H end -- (an answer without the table is no sample)
   local z = H.list[#H.list]
+  -- (added up per account: one that reloads starts at 0 again, one whose status is late is not counted twice)
+  H.by, H.w = H.by or {}, H.w or 0
+  for k, v in pairs(waxPts or {}) do
+    local o = H.by[k]
+    if o then H.w = H.w + (v >= o and v - o or v) end
+    H.by[k] = v
+  end
   if not z or now - z.t >= 110 then
-    H.list[#H.list + 1] = { t = now, own = own, w = waxPts or 0, oth = oth }
+    H.list[#H.list + 1] = { t = now, own = own, w = H.w, oth = oth }
     while H.list[2] and now - H.list[2].t > 5400 do table.remove(H.list, 1) end
   end
   return H
@@ -839,23 +846,34 @@ function T.derbyWaxNeed(dd, H, now, alts, on)
   end
   table.sort(P, function(x, y) return x > y end)
   local up = math.max(1, tonumber(dd.up) or 2)
-  local goal = P[up]
-  if not goal then return 0, "few guilds: the place is safe" end
+  if not P[up] then return 0, "few guilds: the place is safe" end
   -- a cushion: a rival's last push, a campfire, an account that drops out (5% of what is still to come, 500 at least)
   local cushion = math.max(500, 0.05 * base * hrs)
-  local short = goal + cushion - mine
-  if on then short = short + cushion end -- (once on: off only when it is safe twice over, no flapping)
-  if short <= 0 then return 0, ("top %d without them (about %d ahead at the end)"):format(up, math.floor(mine - goal)) end
   alts = math.max(1, alts or 1)
   local use = math.max(0.25, hrs - 0.3) -- (stations free up one by one: the first ~20 min bring little)
   local most = alts * T.DW_MAX * T.DW_PER * use
-  if goal - mine > most * 1.15 then return 0, ("top %d is out of reach (%d short, %d possible)"):format(up, math.floor(goal - mine), math.floor(most)) end
-  if not on and left > T.DW_LAST then
-    local in6 = alts * T.DW_MAX * T.DW_PER * (T.DW_LAST / 3600 - 0.3)
-    if short < in6 * 0.7 then return 0, ("about %d short of the top %d: not yet, the last %d h are enough"):format(math.floor(short), up, T.DW_LAST / 3600) end
+  local function forPlace(rank)
+    local goal, name = P[rank], rank == 1 and "first place" or ("the top %d"):format(rank)
+    local short = goal + cushion - mine
+    if on then short = short + cushion end -- (once on: off only when it is safe twice over, no flapping)
+    if short <= 0 then return 0, ("%s without them (about %d ahead at the end)"):format(name, math.floor(mine - goal)) end
+    -- (once on it is given up only when it is twice as far as they can bring: Dec 25 simulation, 650 weeks - the plain
+    -- 1.15 gave up 183 places that could be won, this 74)
+    if goal - mine > most * (on and 2 or 1.15) then return 0, ("%s is out of reach (%d short, %d possible)"):format(name, math.floor(goal - mine), math.floor(most)) end
+    if left > T.DW_LAST and (rank < up or not on) then
+      local in6 = alts * T.DW_MAX * T.DW_PER * (T.DW_LAST / 3600 - 0.3)
+      if rank < up or short < in6 * 0.7 then return 0, ("about %d short of %s: not yet, the last %d h are enough"):format(math.floor(short), name, T.DW_LAST / 3600) end
+    end
+    local n = math.ceil(short / (alts * T.DW_PER * use))
+    return math.max(T.DW_MIN, math.min(T.DW_MAX, n)), ("about %d short of %s at the end"):format(math.floor(short), name)
   end
-  local n = math.ceil(short / (alts * T.DW_PER * use))
-  return math.max(T.DW_MIN, math.min(T.DW_MAX, n)), ("about %d short of the top %d at the end"):format(math.floor(short), up)
+  -- the places that move up come first; with those safe, the first place when they can bring it (Dec 25 18:05: second
+  -- safe, the first ~1,000 away either way - the user left the logic to me and was told). Off: SAB_TEAM_DERBYFIRST = false
+  local n, why = forPlace(up)
+  if n > 0 or mine < P[up] or up == 1 or G.SAB_TEAM_DERBYFIRST == false then return n, why end
+  local n1, why1 = forPlace(1)
+  if n1 > 0 then return n1, why1 end
+  return 0, why .. "; " .. why1
 end
 -- may this account do it at all?
 function T.derbyWaxCan()
@@ -876,13 +894,12 @@ function T.derbyWaxPlan()
   D.can = can
   if sw == false then return 0, "switched off" end
   local dd = T.clan.derby
-  local alts, w = 1, D.helped * 12
+  local alts, w = 1, { [T.me or ""] = D.helped * 12 }
   for _, s in ipairs(T.peers()) do
     if s.fresh and s.role == "alt" and tostring(s.dwcan) == "true" then alts = alts + 1 end
     -- (a late status keeps its last count: nothing counted as earned twice)
-    if s.role == "alt" and tonumber(s.dwh) then D.wh[s.name] = tonumber(s.dwh) end
+    if s.role == "alt" and s.fresh and tonumber(s.dwh) then w[s.name] = tonumber(s.dwh) * 12 end
   end
-  for _, h in pairs(D.wh) do w = w + h * 12 end
   local H = type(dd) == "table" and T.derbyWaxSample(dd, os.time(), w) or nil
   if not can then return 0, why end
   if tonumber(sw) then return math.max(0, math.min(T.DW_MAX, math.floor(tonumber(sw)))), "set by hand" end

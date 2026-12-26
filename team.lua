@@ -1089,7 +1089,9 @@ function T.questShort()
   for _, st in ipairs(ws and ws:GetChildren() or {}) do
     local nm = st:GetAttribute("HasSquishy") and T.waxName(st)
     local r = nm and RANK[SI[nm].rarity or ""]
-    if r and r >= (Q.rank or 1) and not isLimited(nm) and (tonumber(st:GetAttribute("PourEnd")) or 0) - now <= T.QS_SOON then n = n + 1 end
+    local TM = G.SAB and G.SAB.TM
+    local left = r and (TM and TM.left and TM.left(st) or (tonumber(st:GetAttribute("PourEnd")) or 0) - now)
+    if r and r >= (Q.rank or 1) and not isLimited(nm) and left <= T.QS_SOON then n = n + 1 end
   end
   return math.max(0, Q.want - n)
 end
@@ -1836,7 +1838,7 @@ function T.padFlow()
   -- (v110: a quest's butter is not bought with no station for it: it was held for 60 s and sold, or given to an alt
   -- that had no use for it, while the best one waited on the pad. One the index misses still is.)
   if G.SAB_TEAM_PADFIX ~= false and T.role == "alt" and T.bestOnly and key(pn) ~= BEST
-    and not (SAB.IX and SAB.IX.want and SAB.IX.want(key(pn))) then return false end
+    and not T.indexMisses(key(pn)) then return false end
   local b = buyPrompt()
   local price = SI[pn] and tonumber(SI[pn].price)
   if not (b and b.Enabled and price and money() >= price) then return false end -- (no money: rolled on)
@@ -3812,6 +3814,11 @@ end
 -- pull now waits for the lever frame by frame (0.8 s at most). Off: getgenv().SAB_TEAM_FASTPULL = false.
 -- What the last roll gave is known ~1 s before it is on the pad (SquishyRollAnimation, CHURN's EV): a
 -- butter the farm wants is never rolled away in that gap.
+-- (CHURN's IX.want says yes to every ticked butter too: only what the index itself misses)
+function T.indexMisses(k)
+  local IX = G.SAB and G.SAB.IX
+  return IX ~= nil and G.SAB.CFG.AutoIndex == true and type(IX.need) == "table" and IX.need[k] ~= nil and IX.need[k] ~= false
+end
 function T.rollWanted(holding)
   local SAB = G.SAB
   local pn = padName()
@@ -3825,20 +3832,27 @@ function T.rollWanted(holding)
   -- And with empty hands: a ticked butter that is not the best and has no station to go to is rolled past at once.
   local fixed = G.SAB_TEAM_PADFIX ~= false
   local noRoom = fixed and T.role == "alt" and T.freeFor("?") <= 0
+  local best = false
   for _, n in ipairs({ pn or false, rn or false }) do
     if n then
       if isLimited(n) then return n end
       if holding and fixed then
         -- (a best one in hand, a best one on the pad and an account with room: the one in hand goes there first - 8 s)
-        local U = T.unstick
-        if n == pn and BEST and key(n) == BEST and U and U.pad == pn and U.padSince and os.clock() - U.padSince < 8
-          and T.takerFor and T.takerFor(BEST) then return n end
+        if BEST and key(n) == BEST then
+          T.hu.bestAt = T.hu.bestAt or os.clock()
+          local h = LP:GetAttribute("SquishyEquipped")
+          local to = h and key(h) == BEST and T.takerFor(BEST)
+          if to and T.role == "alt" and to.role ~= "main" then to = T.full and T.bestTaker() end
+          if os.clock() - T.hu.bestAt < 8 and to then return n end
+          best = true
+        end
       else
-        if SAB.IX and SAB.IX.want and SAB.IX.want(key(n)) then return n end
-        if (SAB.CFG.Targets or {})[key(n)] and not (noRoom and key(n) ~= BEST) then return n end
+        local lesser = noRoom and key(n) ~= BEST and not T.indexMisses(key(n))
+        if not lesser and ((SAB.IX and SAB.IX.want and SAB.IX.want(key(n))) or (SAB.CFG.Targets or {})[key(n)]) then return n end
       end
     end
   end
+  if not best then T.hu.bestAt = nil end
   return nil
 end
 function T.derbyPull(holding) -- holding: the hold-and-roll loop pulls with a kept butter in hand on purpose
@@ -4279,6 +4293,17 @@ function T.questSlots()
       -- only while best ones wait in storage to come back (else the stack simply is not full yet)
       Q.stored = math.min(plain, ((tonumber(st0.capacity) or 150) - #st0.entries) + nb)
       Q.cap = tonumber(st0.capacity)
+      local empty = (Q.cap or 150) - #st0.entries
+      if stack == 0 and rare > 0 and Q.stored > 0 then
+        for i = #st0.entries, 1, -1 do
+          local e = st0.entries[i]
+          if empty >= Q.want then break end
+          if key(e.name) ~= BEST and not e.limited and not isLimited(e.name) and (RANK[(SI[e.name] or {}).rarity or ""] or 99) < Q.rank then
+            local r = esCall("Store", { index = i, name = e.name, glaze = e.glaze or "" })
+            if r and r.ok then empty = empty + 1 end
+          end
+        end
+      end
     end
   end
   if Q.want > 0 and T.full and Q.stored < Q.want then

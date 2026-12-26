@@ -772,8 +772,8 @@ end
 -- one account. Off for one account: getgenv().SAB_TEAM_DERBYMAX = false.
 T.DMFILE = "SAB/team_derbymax.txt"
 T.dm = { at = -1e9, till = 0, on = false }
-function T.setDerbyMax(t)
-  pcall(writefile, T.DMFILE, (tonumber(t) or 0) > 0 and ("until=%d by=%s"):format(t, T.me) or "")
+function T.setDerbyMax(t, mainToo) -- mainToo: only when the user said so
+  pcall(writefile, T.DMFILE, (tonumber(t) or 0) > 0 and ("until=%d %sby=%s"):format(t, mainToo and "main=1 " or "", T.me) or "")
   T.dm.at = -1e9
 end
 function T.derbyMax()
@@ -782,9 +782,11 @@ function T.derbyMax()
     M.at = os.clock()
     local ok, b = pcall(readfile, T.DMFILE)
     M.till = tonumber(tostring(ok and b or ""):match("until=(%d+)")) or 0
+    -- (v114, the user Dec 26 16:13: the main "should never stop glaze farming unless I specify it in some message")
+    M.main = tostring(ok and b or ""):find("main=1", 1, true) ~= nil
   end
   local dd = T.clan.derby
-  local on = G.SAB_TEAM_DERBYMAX ~= false and G.SAB_TEAM_DERBYWAX ~= false and os.time() < M.till
+  local on = (T.role ~= "main" or M.main) and G.SAB_TEAM_DERBYMAX ~= false and G.SAB_TEAM_DERBYWAX ~= false and os.time() < M.till
     and T.clan.inClan == true and not (type(dd) == "table" and dd.over == true) and T.derbyWaxCan() == true
   if on ~= M.on then
     M.on = on
@@ -831,7 +833,8 @@ function T.derbyShareN()
   end
   local dd = T.clan.derby
   if G.SAB_TEAM_DERBYSHARE == false or os.time() >= M.till then return 0, "no share set" end
-  if type(dd) == "table" and dd.over == true then return 0, "the Derby is over" end
+  -- (the minutes between two Derbies change nothing: best butters started then would block the stations for hours)
+  if type(dd) == "table" and dd.over == true and tonumber(dd.endsAt) and dd.endsAt >= M.till then return 0, "the Derby is over" end
   local r = T.role == "main" and "main" or "alt"
   -- (an alt counts its waxing ones too: the last ones it needs are on the stations, no more are started)
   local fullNow = T.derbyWaxCan() == true or (r == "alt" and T.full == true)
@@ -1942,7 +1945,7 @@ local function bestPass()
   if not hb then
     local pn = padName()
     local onPad = pn ~= nil and key(pn) == BEST
-    local to = onPad and bestTaker() or nil
+    local to = onPad and not T.shareAll() and bestTaker() or nil
     padHold(onPad and to == nil)
     if onPad and to == nil then T.bp.noTakerSince = T.bp.noTakerSince or os.clock() elseif not onPad then T.bp.noTakerSince = nil end
     if T.bp.held then T.mode = ("leaving the %s on the pad: nobody can take it now (my stack is full of them)"):format(tostring(pn)) end
@@ -2778,6 +2781,8 @@ end
 local UNIT = { [""] = 1, Big = 3, Huge = 9 } -- in copies (the main fuses with the Fuse Pass: 3 a step)
 local ZERO = { [""] = 0, Big = 0, Huge = 0 }
 T.sellOn = not G.SAB_TEAM_SELL_OFF -- (a dry run: set getgenv().SAB_TEAM_SELL_OFF before loading)
+-- (v114: the Huge Boba the Swan took over from is kept, not sold by itself: it cannot be bought back)
+T.PETKEEP = { BobaAxolotl = true }
 local function econCompute()
   local acc = accounts()
   if #acc == 0 then return nil end
@@ -2873,6 +2878,7 @@ local function econCompute()
       end
     end
   end
+  for id, x in pairs(surplus) do if x.v == "Huge" and T.PETKEEP[x.name] and G.SAB_TEAM_PETKEEP ~= false then surplus[id] = nil end end
   for id, x in pairs(surplus) do
     e.sell[x.a.name] = e.sell[x.a.name] or {}
     table.insert(e.sell[x.a.name], id)
@@ -4359,7 +4365,12 @@ function T.longWaxes()
   T.lm.n = n
   return n
 end
-function T.snailOn() return G.SAB_TEAM_SNAIL ~= false and T.dw.share == true and T.dw.on == true and T.longWaxes() >= T.LONGMIN end
+function T.snailOn() -- (on from 3 long waxes, off at 1: no flipping while the count moves around 3)
+  if G.SAB_TEAM_SNAIL == false or T.dw.share ~= true or T.dw.on ~= true then T.lm.on = false return false end
+  local n = T.longWaxes()
+  if n >= T.LONGMIN then T.lm.on = true elseif n <= 1 then T.lm.on = false end
+  return T.lm.on == true
+end
 function T.snailBonus(cap, soc) return 0.6 * math.log((1 + cap("waxSpeed") + cap("longWax")) * (1 + (soc.socialWax or 0))) end
 function T.derbyScore(FU, list)
   local c, hc, cosmic = FU.caps(), FU.hcaps(), FU.cosmic()
@@ -4580,6 +4591,8 @@ function T.questSlots()
   if T.role ~= "alt" or not T.bestOnly or not BEST or T.campFirst or T.tr.active or G.SAB_TEAM_QUESTSLOTS == false then return false end
   local Cn = T.clan
   local stack, rare = Cn.inClan and (Cn.left.stack or 0) or 0, Cn.inClan and (Cn.left.rare or 0) or 0
+  -- (v114: with every station on Legendaries no best one is waxed for a rare quest: its slots would stay empty all day)
+  if T.shareAll() then rare = 0 end
   Q.want = math.min(20, stack + rare)
   Q.rank = (stack == 0 and rare > 0) and (RANK[Cn.rareRar or ""] or #RANKS) or 1
   if os.clock() < Q.at then return false end
@@ -5670,7 +5683,9 @@ function T.snowTick()
   if not (r and cfg) then return false end
   local now = workspace:GetServerTimeNow()
   if now >= (tonumber(cfg.endsAt) or 0) then return false end
-  if (LP:GetAttribute("SnowflakesTotal") or 0) >= (tonumber(cfg.prizeAt) or 1e18) and LP:GetAttribute("SnowflakesPrizeClaimed") ~= true then
+  if (LP:GetAttribute("SnowflakesTotal") or 0) >= (tonumber(cfg.prizeAt) or 1e18) and LP:GetAttribute("SnowflakesPrizeClaimed") ~= true
+    -- (v114: its 5 Golden Pulls would be used at once on an alt, with no station for what they bring: after the update)
+    and not (T.role == "alt" and T.snowHold(now)) then
     local ok, res = pcall(function() return r:InvokeServer("prize") end)
     local okr = ok and type(res) == "table" and res.ok == true
     -- (v85: a refusal was logged as claimed and asked again every 90 s)

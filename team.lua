@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 113 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 114 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -473,6 +473,35 @@ pcall(function() local c = require(RS.Modules.ThanksgivingConfig) if tonumber(c.
 T.xmasClaimEnd = 1798617600
 pcall(function() local c = require(RS.Modules.ChristmasPassConfig) if tonumber(c.claimEndsAt) then T.xmasClaimEnd = tonumber(c.claimEndsAt) end end)
 T.xmasAt = 0
+-- (v114, the user Dec 26 16:13: "make sure the 4 changes they found") After rank 20 every 400 Candy Canes give one more
+-- prize, in turn: a Golden Pull, 2x cash for 30 min (saved for later), 3 glaze charges. The alts claim rank by rank and
+-- never asked for these: 8 were waiting. One call each, as the game's own button does it ("claimBonusPrize", how many
+-- were claimed so far); a refusal waits 10 min. Off: getgenv().SAB_TEAM_XMASBONUS = false.
+T.xb = { at = 0, got = 0 }
+function T.claimXmasBonus(r, st)
+  if G.SAB_TEAM_XMASBONUS == false or os.clock() < T.xb.at or os.time() >= T.xmasClaimEnd then return 0 end
+  local n = 0
+  for _ = 1, 3 do
+    local x = type(st) == "table" and type(st.extra) == "table" and st.extra or {}
+    local had, left = tonumber(x.claimed), tonumber(x.waiting) or 0
+    if not had or left <= 0 then break end
+    local pz = type(x.prize) == "table" and tostring(x.prize.kind) or "?"
+    local ok, res = pcall(function() return r:InvokeServer("claimBonusPrize", had) end)
+    if not (ok and type(res) == "table" and res.ok) then
+      T.xb.at = os.clock() + 600
+      note("TEAM: Christmas pass bonus prize refused: " .. tostring(type(res) == "table" and (res.reason or res.text) or res))
+      break
+    end
+    n = n + 1
+    T.xb.got = T.xb.got + 1
+    note("TEAM: claimed a Christmas pass bonus prize (" .. pz .. ")")
+    local ok2, st2 = pcall(function() return r:InvokeServer("state") end)
+    -- (the count has to go up: never the same prize asked for twice)
+    if not (ok2 and type(st2) == "table" and type(st2.extra) == "table" and (tonumber(st2.extra.claimed) or 0) > had) then T.xb.at = os.clock() + 600 break end
+    st = st2
+  end
+  return n
+end
 function T.claimXmas()
   local n = tonumber(LP:GetAttribute("ChristmasPassReady")) or 0
   if n <= 0 then return 0 end
@@ -508,6 +537,11 @@ function T.claimXmas()
     end
   end
   if got > 0 then T.claimed = T.claimed + got note("TEAM: claimed " .. got .. " Christmas pass rank reward(s)") end
+  if (tonumber(st.rank) or 0) >= 20 then
+    got = got + T.claimXmasBonus(r, st)
+    -- (nothing more to ask for now: the state is read once a minute, not every tick)
+    T.xmasAt = math.max(T.xmasAt, os.clock() + 60)
+  end
   if T.role == "alt" and (tonumber(st.rank) or 0) >= 20 and not (claimed[20] or claimed["20"]) then
     T.xmasAt = os.clock() + 60
     if G.SAB_TEAM_XMASTREE ~= false then T.claimLimitRank(r, 20, T.xmasClaimEnd) end
@@ -767,14 +801,21 @@ end
 -- given from anywhere, and the ones that free up first are taken (nothing waxing is ever thrown away).
 -- One small file all six read (it outlives a rejoin): SAB/team_derbyshare.txt = "alt=12 main=6 altfull=18 mainfull=12
 -- until=<unix time>"; altfull / mainfull: once that account's stack is full of the best (left out: the same number).
+-- (v114, the user Dec 26 16:13) "All the alts accounts should have all stations farming for derby points once they have
+-- full stack of best butter ... maybe on flamedyou2 ... only handful stations doing glaze farm. THIS RULE IS ONLY FOR
+-- ALTS. Main should continue to glaze farm even after stack is full ... It should never stop glaze farming unless I
+-- specify it": altfull=24, one account's own number as <name>=N or <name>full=N, and here the main never gives more
+-- than all but T.DS_MAINGLAZE stations, whatever the file says.
 -- The campfire event goes on as ever. A best butter is only picked up with a station of its share free, or for an
 -- account that has one; else it is rolled past - one kept in hand would block the Legendaries.
 -- Off: T.setDerbyShare(nil) on one account, or getgenv().SAB_TEAM_DERBYSHARE = false for one account.
 T.DSFILE = "SAB/team_derbyshare.txt"
 T.ds = { at = -1e9, till = 0 }
+T.DS_MAINGLAZE = 6
 function T.setDerbyShare(o)
   local L = {}
-  if type(o) == "table" then for _, k in ipairs({ "alt", "main", "altfull", "mainfull", "till" }) do if tonumber(o[k]) then L[#L + 1] = ("%s=%d"):format(k == "till" and "until" or k, o[k]) end end end
+  if type(o) == "table" then for _, k in ipairs({ "alt", "main", "altfull", "mainfull", "till" }) do if tonumber(o[k]) then L[#L + 1] = ("%s=%d"):format(k == "till" and "until" or k, o[k]) end end
+    for k, v in pairs(type(o.names) == "table" and o.names or {}) do if tonumber(v) then L[#L + 1] = ("%s=%d"):format(k, v) end end end
   pcall(writefile, T.DSFILE, #L > 0 and (table.concat(L, " ") .. " by=" .. tostring(T.me)) or "")
   T.ds.at, T.dw.at = -1e9, -1e9
 end
@@ -786,13 +827,16 @@ function T.derbyShareN()
     b = " " .. tostring(ok and b or "")
     M.till = tonumber(b:match(" until=(%d+)")) or 0
     for _, k in ipairs({ "alt", "main", "altfull", "mainfull" }) do M[k] = tonumber(b:match(" " .. k .. "=(%d+)")) end
+    M.mine, M.minefull = tonumber(b:match(" " .. T.me .. "=(%d+)")), tonumber(b:match(" " .. T.me .. "full=(%d+)"))
   end
   local dd = T.clan.derby
   if G.SAB_TEAM_DERBYSHARE == false or os.time() >= M.till then return 0, "no share set" end
   if type(dd) == "table" and dd.over == true then return 0, "the Derby is over" end
   local r = T.role == "main" and "main" or "alt"
-  local n = (T.derbyWaxCan() == true and M[r .. "full"]) or M[r] or 0
-  return math.max(0, math.min(n, tonumber(LP:GetAttribute("WaxStations")) or 24)), "share until " .. os.date("%b %d %H:%M", M.till)
+  local n = (T.derbyWaxCan() == true and (M.minefull or M[r .. "full"])) or M.mine or M[r] or 0
+  local most = tonumber(LP:GetAttribute("WaxStations")) or 24
+  if r == "main" then most = most - T.DS_MAINGLAZE end
+  return math.max(0, math.min(n, most)), "share until " .. os.date("%b %d %H:%M", M.till)
 end
 -- a best butter now: may it be picked up (or kept), may it be waxed here?
 function T.shareBest(held)

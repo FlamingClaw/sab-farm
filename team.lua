@@ -917,17 +917,19 @@ end
 -- 18:14: "i dont mind if the main also has to hop on this method ... just make sure there are still dedicated stations
 -- for glaze farms"): only stations nothing else uses - two always stay free for the best butters coming in, those go
 -- first, and one of these is off its station in under 5 min. With all 24 on best butters it waxes none, it helps.
-T.DW_MAINMAX, T.DW_MAINKEEP = 8, 2
+T.DW_MAINMAX, T.DW_MAINKEEP = 4, 2 -- (4: each one costs it ~6 s of rolls for best butters)
 function T.derbyWaxRoom(live, real)
   local D = T.dw
   if not D.on then return false end
   if T.role == "main" then
     if T.feed.limPause then return false end
     for _, s in ipairs(T.peers()) do if s.fresh and isLimited(s.holding) then return false end end
-    if live < T.DW_MAINMAX and real > T.DW_MAINKEEP then return true end
+    if live < T.DW_MAINMAX and real > T.DW_MAINKEEP + 1 then return true end
     -- (its Auto Roll stopped on one just now: that one is still taken, or the rolls would wait on the pad)
-    local pn = real > 0 and live <= T.DW_MAINMAX and T.padName and T.padName()
-    return pn and T.isDerbyWax(pn) or false
+    -- (that one only, and never one of the two kept free)
+    local pn = real > T.DW_MAINKEEP and live <= T.DW_MAINMAX and T.padName and T.padName()
+    if pn and T.isDerbyWax(pn) then return true, key(pn) end
+    return false
   end
   return live < D.n and real > 0
 end
@@ -959,14 +961,20 @@ function T.derbyWax(C, held)
   local live = T.derbyWaxLive()
   local hk = held and held ~= "" and key(held) or nil
   local mineHeld = hk ~= nil and T.isDerbyWax(hk)
-  local room = T.derbyWaxRoom(live, real)
-  local want = room and not T.campFirst and not T.askBest
+  local inHand = T.role == "main" and mineHeld and 1 or 0 -- (it takes a station too)
+  local room, only = T.derbyWaxRoom(live + inHand, real - inHand)
+  if T.role == "main" and room and T.campFirst then -- (one its Auto Roll stopped on is taken before it sits down)
+    local pn = not seated() and T.padName()
+    only = pn and T.isDerbyWax(pn) and key(pn) or nil
+    room = only ~= nil
+  end
+  local want = room and (T.role == "main" or not T.campFirst) and not T.askBest
   -- (one already in hand still goes to a station, never sold on the way there)
   if mineHeld and real > 0 and (D.on or (D.heldOk or 0) > os.clock()) then want = true end
   D.want = want
   if want then
     -- (the whole list only while the rule is on and one is missing; else just the one in hand)
-    local keys = room and T.derbyWaxKeys() or {}
+    local keys = room and (only and { [only] = true } or T.derbyWaxKeys()) or {}
     if D.on then D.heldOk = os.clock() + 20 end
     for k in pairs(keys) do C.Targets[k] = true end
     if mineHeld then C.Targets[hk] = true end
@@ -980,9 +988,9 @@ function T.derbyWax(C, held)
       if seated() then standUp() end
     end
   end
-  if T.role == "main" and not (room and want) then -- (mainTick kept them for the tick before)
+  if T.role == "main" and (only or not (room and want)) then -- (mainTick kept them for the tick before)
     local need = G.SAB.IX and G.SAB.IX.need or {}
-    for k in pairs(T.derbyWaxKeys()) do if need[k] == nil and k ~= hk then C.Targets[k] = nil end end
+    for k in pairs(T.derbyWaxKeys()) do if need[k] == nil and k ~= hk and not (want and k == only) then C.Targets[k] = nil end end
   end
   T.derbyWaxGuard()
   if T.role == "main" and D.on then T.mode = tostring(T.mode) .. (" | Derby waxes on idle stations: %d"):format(live) end

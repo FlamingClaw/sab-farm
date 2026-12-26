@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 109 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 110 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1072,6 +1072,27 @@ function T.derbyWaxHooks()
   T.conns[#T.conns + 1] = T.dwConn
   return true
 end
+-- (v110) How many quick butters a guild stack / rare quest still needs. Until now every rarity that counts was waxed
+-- into every free station while one was open: on Dec 25 18:08 three were needed and up to 13 stations went to Mythics,
+-- Dreams, Sleepovers - up to 10.5 h each, stations the best butter then missed. A best butter that finishes counts for
+-- both kinds itself (it is of the top rarity), and a full alt has 1-2 dozen of them waxing. So: only rarities that are
+-- done within minutes (up to Legendary), and only as many as the quest is short of, what finishes within ~17 min
+-- counted in. A rare quest gets none (all of its rarities take hours): the best ones fill it.
+-- Off: getgenv().SAB_TEAM_QUESTSLOW = true (the old way).
+T.QS_SLOWEST, T.QS_SOON = 1875, 1000
+function T.questShort()
+  local Q = T.qs
+  if not Q or (Q.want or 0) <= 0 then return 0 end
+  local now = workspace:GetServerTimeNow()
+  local P, n = myPlot(), 0
+  local ws = P and P:FindFirstChild("WaxStations")
+  for _, st in ipairs(ws and ws:GetChildren() or {}) do
+    local nm = st:GetAttribute("HasSquishy") and T.waxName(st)
+    local r = nm and RANK[SI[nm].rarity or ""]
+    if r and r >= (Q.rank or 1) and not isLimited(nm) and (tonumber(st:GetAttribute("PourEnd")) or 0) - now <= T.QS_SOON then n = n + 1 end
+  end
+  return math.max(0, Q.want - n)
+end
 local function altTick()
   local SAB = G.SAB
   local C = SAB.CFG
@@ -1205,10 +1226,13 @@ local function altTick()
     -- (v62) a stack / rare guild quest with slots made for it: the butters that count are bought and waxed
     if T.qs and T.qs.stored > 0 and T.qs.want > 0 then
       local need = T.qs.rank or 1
+      local room, short = T.freeFor("?") > 0, T.questShort()
+      local hk = held and held ~= "" and key(held) or nil
       for k in pairs(ALL) do
         local nm = FULLNAME and FULLNAME[k]
         local r = nm and SI[nm] and SI[nm].rarity
-        if r and RANK[r] and RANK[r] >= need and not LIMITED[k] then Tg[k] = true W[k] = true end
+        if r and RANK[r] and RANK[r] >= need and not LIMITED[k] and (G.SAB_TEAM_QUESTSLOW == true
+          or (room and (tonumber(SI[nm].waxDuration) or 1e9) <= T.QS_SLOWEST and (short > 0 or k == hk))) then Tg[k] = true W[k] = true end
       end
     end
     C.WaxOk = W
@@ -1809,6 +1833,10 @@ function T.padFlow()
   local pn = padName()
   if not pn or isLimited(pn) or not (SAB and SAB.CFG.Targets[key(pn)]) then return false end
   if T.isDerbyWax(pn) then return false end -- (CHURN buys and waxes it)
+  -- (v110: a quest's butter is not bought with no station for it: it was held for 60 s and sold, or given to an alt
+  -- that had no use for it, while the best one waited on the pad. One the index misses still is.)
+  if G.SAB_TEAM_PADFIX ~= false and T.role == "alt" and T.bestOnly and key(pn) ~= BEST
+    and not (SAB.IX and SAB.IX.want and SAB.IX.want(key(pn))) then return false end
   local b = buyPrompt()
   local price = SI[pn] and tonumber(SI[pn].price)
   if not (b and b.Enabled and price and money() >= price) then return false end -- (no money: rolled on)
@@ -3784,14 +3812,32 @@ end
 -- pull now waits for the lever frame by frame (0.8 s at most). Off: getgenv().SAB_TEAM_FASTPULL = false.
 -- What the last roll gave is known ~1 s before it is on the pad (SquishyRollAnimation, CHURN's EV): a
 -- butter the farm wants is never rolled away in that gap.
-function T.rollWanted()
+function T.rollWanted(holding)
   local SAB = G.SAB
   local pn = padName()
   local tk = (type(tick) == "function") and tick or os.clock
   local EV = SAB.EV
   local rn = EV and EV.name and tk() - (EV.at or 0) < 4 and EV.name or nil
+  -- (v110, the user Dec 25 18:43: "please fix everything") v101 made the pulls with full hands (T.holdPullStep) ask this
+  -- too: with one butter in hand the next ticked one on the pad could not be bought and was not rolled past either, until
+  -- the 60 s of T.arUnstick (PINKYSAYSG: 36% of its time). With full hands only a Limited stops them, as before v101
+  -- (the user, Dec 12: all stations and hands full -> "just roll over it").
+  -- And with empty hands: a ticked butter that is not the best and has no station to go to is rolled past at once.
+  local fixed = G.SAB_TEAM_PADFIX ~= false
+  local noRoom = fixed and T.role == "alt" and T.freeFor("?") <= 0
   for _, n in ipairs({ pn or false, rn or false }) do
-    if n and (isLimited(n) or (SAB.IX and SAB.IX.want and SAB.IX.want(key(n))) or (SAB.CFG.Targets or {})[key(n)]) then return n end
+    if n then
+      if isLimited(n) then return n end
+      if holding and fixed then
+        -- (a best one in hand, a best one on the pad and an account with room: the one in hand goes there first - 8 s)
+        local U = T.unstick
+        if n == pn and BEST and key(n) == BEST and U and U.pad == pn and U.padSince and os.clock() - U.padSince < 8
+          and T.takerFor and T.takerFor(BEST) then return n end
+      else
+        if SAB.IX and SAB.IX.want and SAB.IX.want(key(n)) then return n end
+        if (SAB.CFG.Targets or {})[key(n)] and not (noRoom and key(n) ~= BEST) then return n end
+      end
+    end
   end
   return nil
 end
@@ -3809,7 +3855,7 @@ function T.derbyPull(holding) -- holding: the hold-and-roll loop pulls with a ke
   if fast then -- (looked at again: this may be up to 0.8 s after CHURN asked)
     local held = LP:GetAttribute("SquishyEquipped")
     -- (Dec 25: v101's look at the hands also stopped T.holdPullStep: alts with every station busy stood still)
-    if (held and held ~= "" and not holding) or not SAB.S.running or T.tr.active or T.rollWanted() then return end
+    if (held and held ~= "" and not holding) or not SAB.S.running or T.tr.active or T.rollWanted(holding) then return end
   end
   local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
   if not hrp then return end

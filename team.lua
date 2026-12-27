@@ -3853,8 +3853,13 @@ function T.modeWords(m) -- what this account is doing, in plain words
 end
 function T.logWords(line) -- "15:12:46 TEAM GIVE: ..." -> "15:12:46", "..."
   local at, s = tostring(line):match("^(%d%d:%d%d:%d%d) (.*)$")
-  s = (s or tostring(line)):gsub("^TEAM v(%d+): (.-) as (%a+)", "Team module %1 started"):gsub("^TEAM[%u ]*: ", ""):gsub("(%l)Butter%f[%A]", "%1"):gsub(" %- ", ", ")
+  s = (s or tostring(line)):gsub("^TEAM v(%d+): (.-) as (%a+)", "Team module %1 started"):gsub("^TEAM[%u ]*: ", ""):gsub("%w+Butter%f[%A]", T.niceName):gsub(" %- ", ", ")
   return at or "", (s:gsub("^%l", string.upper))
+end
+function T.commas(n) -- 132455 -> "132,455"
+  local s, k = tostring(math.floor(tonumber(n) or 0)), 1
+  while k > 0 do s, k = s:gsub("^(%d+)(%d%d%d)", "%1,%2") end
+  return s
 end
 function T.longSpan(s) -- 8820 -> "2 h 27 min"
   s = math.max(0, math.floor(s))
@@ -3877,7 +3882,7 @@ function T.altView(U)
     if x > 0 then L[#L + 1] = "2x cash " .. T.longSpan(x) elseif bag > 0 then L[#L + 1] = bag .. (bag == 1 and " boost" or " boosts") end
     if (tonumber(s.gold) or 0) > 0 then L[#L + 1] = s.gold .. " golden pulls" end
     local st, p = tonumber(s.stations) or 24, why[r.name]
-    local short = p and p:gsub("^in the server, but its farm.*", "Not answering"):gsub("^not connected %((.-)%)", "Not connected, %1"):gsub(" although.*", ""):gsub("(%d)h(%d%d) ago", "%1 h %2 min ago"):gsub("(%d)m ago", "%1 min ago"):gsub("^%l", string.upper)
+    local short = p and p:gsub("^in the server, but its farm.*", "Not answering"):gsub("^not connected %(last seen (.-)%)", "Offline, seen %1"):gsub(" although.*", ""):gsub("(%d)h(%d%d) ago", "%1 h %2 min ago"):gsub("(%d)m ago", "%1 min ago"):gsub("^%l", string.upper)
     local gone, silent = r.st == "gone", r.st == "silent"
     if not gone then tot, d = tot + (tonumber(s.inc) or 0), d + (tonumber(s.dpts) or 0) end
     v.rows[i] = { name = r.name, sub = short or table.concat(L, ", "), why = p and (r.name .. ": " .. p), state = gone and "gone" or ((r.st ~= "ok" or p) and "warn" or "ok"),
@@ -3906,14 +3911,14 @@ function T.altView(U)
   local day = tostring(T.rates and T.rates.text or "")
   local hrs, list = day:match("^(%d+)h: (.*)$")
   add(hrs and ("Last " .. hrs .. " h") or "Last day", hrs and (list:gsub("income x([%d%.]+)", "Income up %1 times"):gsub("%+(%d+) best %(%+(%d+) glazed%)", "%1 more best butters (%2 glazed)")
-    :gsub("guild XP (%d+)/h", "%1 guild XP an hour"):gsub("^%l", string.upper)) or "Being recorded, the first numbers come within the hour")
+    :gsub("guild XP (%d+)/h", function(x) return T.commas(x) .. " guild XP an hour" end):gsub("^%l", string.upper)) or "Being recorded, the first numbers come within the hour")
   local roll = math.floor((tonumber(LP:GetAttribute("PetRollSpeed")) or 0) * 100 + 0.5)
-  add("Derby", ("%s points this week, %d lever pulls, rolls %d%% faster"):format(tostring(C.derbyMine or "No"), T.dp.pulls, roll))
-  add("Guild", C.inClan and ("%s. Quests %d of %d. %d Guild Points"):format((C.name:gsub(" lv(%d+)", ", level %1")), C.done, C.n, C.points) or "Not in one yet")
+  add("Derby", ("%s points this week, %s lever pulls, rolls %d%% faster"):format(C.derbyMine and T.commas(C.derbyMine) or "No", T.commas(T.dp.pulls), roll))
+  add("Guild", C.inClan and ("%s. Quests %d of %d. %s Guild Points"):format((C.name:gsub(" lv(%d+)", ", level %1")), C.done, C.n, T.commas(C.points)) or "Not in one yet")
   if T.ask.made + T.ask.answered > 0 then add("Butter asks", ("%d made, %d answered"):format(T.ask.made, T.ask.answered)) end
   add("Gifts", ("%d given, %d Limiteds to the main"):format(T.gifts, T.toMain or 0))
   add("Upgrades", T.up.max and "All bought" or (T.up.bought .. " bought" .. ((T.up.msg or "") ~= "" and (". " .. tostring(T.up.msg)) or "")))
-  if T.pass.live then add("Event pass", ("Rank %s, %s points"):format(tostring(T.pass.rank or "?"), tostring(T.pass.points or "?"))) end
+  if T.pass.live then add("Event pass", ("Rank %s, %s points"):format(tostring(T.pass.rank or "?"), T.pass.points and T.commas(T.pass.points) or "?")) end
   if T.campFirst or T.glazeHere then
     add("Also", (T.campFirst and "At the campfire event" or "") .. (T.campFirst and T.glazeHere and ". " or "") .. (T.glazeHere and "Glazing extra butters here" or ""))
   end

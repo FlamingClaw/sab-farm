@@ -122,6 +122,11 @@ T.UPDAY_BEFORE, T.UPDAY_AFTER = 36 * 3600, 6 * 3600
 function T.tierSoon(now)
   if G.SAB_TEAM_UPHOLD == false then return false end
   now = now or os.time()
+  -- (v119, Dec 27: the game's own clock says the next show is Wed Dec 30 19:00, not the Saturday)
+  local at2 = 0
+  pcall(function() at2 = tonumber(RS:FindFirstChild("AdminAbuseClient"):GetAttribute("NextStartsAt")) or 0 end)
+  if at2 > 1e9 and (not T.showAt or at2 < T.showAt or now >= T.showAt + T.UPDAY_AFTER) then T.showAt = at2 end
+  if T.showAt and now >= T.showAt - T.UPDAY_BEFORE and now < T.showAt + T.UPDAY_AFTER and (T.tierAt or 0) < T.showAt - T.UPDAY_BEFORE then return true, T.showAt end
   local k = math.floor((now - (T.UPDAY_AT - T.UPDAY_BEFORE)) / 604800)
   local at = T.UPDAY_AT + k * 604800
   if k < 0 or now >= at + T.UPDAY_AFTER or (T.tierAt or 0) >= at - T.UPDAY_BEFORE then return false end
@@ -952,6 +957,11 @@ end
 -- how many were placed and got their 3 helps (what they brought), and whether their rarity can be helped at all
 function T.derbyWaxCount()
   local D = T.dw
+  -- (v119, Dec 27: PINKYSAYSG sat on the slower Mythics for good after 3 Legendaries once missed the help limit)
+  if D.tier > 1 and os.clock() - (D.tierUp or 0) > 1800 then
+    D.bad, D.tier, D.tierUp = 0, D.tier - 1, os.clock()
+    note(("TEAM DERBY: trying %s butters again"):format(T.DW_TIERS[D.tier].rar))
+  end
   local P = myPlot()
   local ws = P and P:FindFirstChild("WaxStations")
   for _, st in ipairs(ws and ws:GetChildren() or {}) do
@@ -967,7 +977,7 @@ function T.derbyWaxCount()
         if r.long == "yes" then D.bad = 0 else
           D.bad = D.bad + 1
           if D.bad >= 3 and T.DW_TIERS[D.tier + 1] and T.DW_TIERS[D.tier + 1].secs <= T.DW_SLOWEST then
-            D.bad, D.tier = 0, D.tier + 1
+            D.bad, D.tier, D.tierUp = 0, D.tier + 1, os.clock()
             note(("TEAM DERBY: %s butters wax too fast to be helped now - %s from here on"):format(T.DW_TIERS[D.tier - 1].rar, T.DW_TIERS[D.tier].rar))
           end
         end
@@ -5698,6 +5708,7 @@ function T.snowHold(now)
   if T.goldHold() then return true end
   if G.SAB_TEAM_SNOWHOLD == false then return false end
   local at = T.UPDAY_AT + math.ceil((now - T.UPDAY_AT) / 604800) * 604800 -- (the next Saturday's update)
+  if (T.tierAt or 0) >= at - 5 * 86400 then return false end -- (v119: this week's new tier is in already)
   return at < ends - T.SNOW_PULLCALL
 end
 -- can `price` still be reached before the shop closes? (300 from wrapping + 60 from the elf jobs a day)

@@ -543,10 +543,11 @@ tspawn(function()
   -- own waiting.)
   if not okW then
     if wcode == 404 or wcode == 401 then
+      -- (Dec 27: this ended the bridge until a rejoin; the loop below waits and tries again by itself)
       setStatus("can't write to " .. REPO .. " (" .. tostring(wcode) .. "): check token access", RED)
-      return
+    else
+      setStatus("hello upload failed (" .. tostring(wcode) .. ") - listening anyway", AMBER)
     end
-    setStatus("hello upload failed (" .. tostring(wcode) .. ") - listening anyway", AMBER)
   end
   setStatus("Claude connected (" .. LP.Name .. ")", GREEN)
 

@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 119 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 120 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -3867,6 +3867,20 @@ function T.longSpan(s) -- 8820 -> "2 h 27 min"
   if s >= 3600 then return ("%d h %d min"):format(math.floor(s / 3600), math.floor(s % 3600 / 60)) end
   return ("%d min"):format(math.ceil(s / 60))
 end
+T.PROBS = { -- a problem in a few words, the thing itself first (the whole text is a tap away)
+  { "^not connected %(last seen (%d+)h(%d%d) ago%)", "Offline for %1 h %2 min" }, { "^not connected %(last seen (%d+)m ago%)", "Offline for %1 min" }, { "^not connected %(last seen (.-) ago%)", "Offline for %1" },
+  { "^not connected.*", "Offline" }, { "^in the server, but its farm has been silent for (%d+)m.*", "Silent for %1 min" }, { "^in the server, but.*", "Silent" },
+  { "^in another server.*", "In another server" }, { "^in a PUBLIC server.*", "In a public server" }, { "^runs team (v%w+).*", "Old version, %1" }, { "^stopped with STOP.*", "Stopped by you" },
+  { "^the farm is not running", "Not farming" }, { "^the game server does not answer", "Game not answering" }, { "^holding the Limited (.-) for the main for (%d+) min.*", "Holds %1, %2 min" },
+  { "^holding (.-) for (%d+) min.*", "Stuck with %1, %2 min" }, { "^slow: (.*)", "Slow, %1" }, { "^memory (%d+) of.*", "Memory at %1 MB" }, { "^(%d+) script errors.*", "%1 script errors" },
+  { "^bridge off.*", "Bridge off" }, { "^GitHub refuses.*", "Bridge token refused" }, { "^the boost bag is full.*", "Boost bag full" }, { "^pet storage full", "Pet storage full" },
+  { "^(%d+) presents.*", "%1 presents to open" }, { "^an Advent door.*", "Advent door to open" }, { "^income down to (%d+%%).*", "Income at %1 of best" },
+}
+function T.shortProb(p)
+  local a = p:match("^(.-); ") or p
+  for _, w in ipairs(T.PROBS) do if a:find(w[1]) then a = a:gsub(w[1], w[2], 1) break end end
+  return (a:gsub("^%l", string.upper))
+end
 function T.altView(U)
   local V, now, C = T.teamView(), workspace:GetServerTimeNow(), T.clan
   local num = function(v) return (T.fmtNum(v):gsub("(%d)(%u%l+)$", "%1 %2")) end
@@ -3876,16 +3890,21 @@ function T.altView(U)
   for i = 1, math.min(8, #V.rows) do
     local r = V.rows[i]
     local s, L = r.s, {}
+    -- (what matters most first, and only as much as the column holds)
+    local function more(t)
+      local all = #L == 0 and t or (table.concat(L, ", ") .. ", " .. t)
+      if #L == 0 or type(U.wide) ~= "function" or U.wide(all, "tiny") <= 145 then L[#L + 1] = t end
+    end
     if s.role == "main" or r.name == MAIN then L[1] = "Main" end
-    if r.name == T.me then L[#L + 1] = #L > 0 and "this window" or "This window" end
-    local x, bag = (tonumber(s.cashx) or 0) - now, tonumber(s.bag) or 0
-    if x > 0 then L[#L + 1] = "2x cash " .. T.longSpan(x) elseif bag > 0 then L[#L + 1] = bag .. (bag == 1 and " boost" or " boosts") end
-    if (tonumber(s.gold) or 0) > 0 then L[#L + 1] = s.gold .. " golden pulls" end
+    local x, bag, gold = (tonumber(s.cashx) or 0) - now, tonumber(s.bag) or 0, tonumber(s.gold) or 0
+    if x > 0 then more("2x cash " .. T.longSpan(x)) end
+    if gold > 0 then more(gold .. (gold == 1 and " golden pull" or " golden pulls")) end
+    if x <= 0 and bag > 0 then more(bag .. (bag == 1 and " boost" or " boosts")) end
     local st, p = tonumber(s.stations) or 24, why[r.name]
-    local short = p and p:gsub("^in the server, but its farm.*", "Not answering"):gsub("^not connected %(last seen (.-)%)", "Offline, seen %1"):gsub(" although.*", ""):gsub("(%d)h(%d%d) ago", "%1 h %2 min ago"):gsub("(%d)m ago", "%1 min ago"):gsub("^%l", string.upper)
+    local short = p and T.shortProb(p)
     local gone, silent = r.st == "gone", r.st == "silent"
     if not gone then tot, d = tot + (tonumber(s.inc) or 0), d + (tonumber(s.dpts) or 0) end
-    v.rows[i] = { name = r.name, sub = short or table.concat(L, ", "), why = p and (r.name .. ": " .. p), state = gone and "gone" or ((r.st ~= "ok" or p) and "warn" or "ok"),
+    v.rows[i] = { name = r.name, me = r.name == T.me, sub = short or table.concat(L, ", "), why = p and (r.name .. ": " .. p), state = gone and "gone" or ((r.st ~= "ok" or p) and "warn" or "ok"),
       best = not gone and tonumber(s.fill) or nil, cap = tonumber(s.fcap) or 150, inc = gone and "-" or num(s.inc),
       stations = gone and "-" or ("%d / %d"):format(math.max(0, st - (tonumber(s.free) or 0)), st), dph = (gone or silent or not tonumber(s.dph)) and "-" or num(s.dph) }
   end
@@ -3930,21 +3949,29 @@ function T.altView(U)
   return v
 end
 -- The settings this module sets by itself, with the reason the window shows. CHURN calls it when the module
--- starts, stops or is replaced (all locks are open then).
+-- starts, stops or is replaced and when the user's Stop begins or ends (all locks are open then). After Stop the
+-- ghost, the frame rate and the game menus are left alone (their ticks rest), so they are the user's.
+function T.uiSave(name) -- a setting tapped after Stop (T.housekeep rests then): saved as it does, without the Derby ticks
+  local C, off = G.SAB.CFG, {}
+  for _, t in ipairs(T.dw.want and T.DW_TIERS or {}) do for k in pairs(t.keys) do if C.Targets[k] then off[k] = true C.Targets[k] = nil end end end
+  local ok = pcall(G.SAB.saveConfig, name)
+  for k in pairs(off) do C.Targets[k] = true end
+  return ok
+end
 function T.managedUI(U)
   if type(U) ~= "table" or type(U.managed) ~= "function" then return false end
-  local L, alt = {}, T.role == "alt"
+  local L, alt, stop = {}, T.role == "alt", T.userStop()
   if not T.homeIsIslands() then L.rejT = "Kept off, it would land in a public server." end
-  if G.SAB_TEAM_ALTFPS ~= false then L.pfFps = ("The team keeps this at %d."):format(T.FPS) end
-  L.pfMem = ("The team keeps this at %d."):format(T.MEMLIMIT)
-  if G.SAB_TEAM_GHOST ~= false then L.ghostT = "The team keeps you hidden." end
+  if G.SAB_TEAM_ALTFPS ~= false and not stop then L.pfFps = ("The team keeps this at %d."):format(T.FPS) end
+  L.pfMem = ("Kept at %d: helping pauses at 90%% of it."):format(T.MEMLIMIT)
+  if G.SAB_TEAM_GHOST ~= false and not stop then L.ghostT = "The team keeps you hidden." end
   if G.SAB_TEAM_CALLS ~= false then L.helpGT = "The team answers every call." end
   if G.SAB_TEAM_SHOWER ~= false then L.shT = "The team always catches it." end
   L.campT = "The team decides who sits there, and when."
   L.ixT = "The team switches this as it is needed."
   if alt then
     L.bestT = "The team picks the butters on this account."
-    if G.SAB_TEAM_HIDEHUD ~= false then L.pfHud = "The team keeps them hidden on this account." end
+    if G.SAB_TEAM_HIDEHUD ~= false and not stop then L.pfHud = "The team keeps them hidden on this account." end
     if LP:GetAttribute("AutoRoll") ~= true then L.arT = "No Auto Roll pass here, the team pulls the lever." end
   end
   for n, why in pairs(L) do U.managed(n, why) end

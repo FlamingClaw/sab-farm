@@ -4872,6 +4872,11 @@ function U.prop(o, k, v, id) -- id: what to compare instead of the value (a UDim
     o[k] = v
 end
 -- ---- connections: the frame's go into conns, a page's into U.conns[page] (cut when the page goes)
+-- (a list that is built again and again inside a page has a scope of its own: U.fresh cuts the old rows' connections)
+function U.fresh(scope)
+    for _, c in ipairs(U.conns[scope] or {}) do pcall(function() c:Disconnect() end) end
+    U.conns[scope] = {}
+end
 function U.on(sig, fn)
     local c = sig:Connect(fn)
     if U.scope then table.insert(U.conns[U.scope], c) else track(c) end
@@ -5012,6 +5017,7 @@ end
 -- leaving a field sets it. take(text) -> true, or false + why: then it flashes and shows the old value again
 function U.commit(box, take, old)
     U.on(box.FocusLost, function()
+        if U.lockOf(box) then U.shown[box] = nil U.put(box, old()) return end -- (locked while it was being typed in)
         local good, why = take(box.Text)
         U.shown[box] = nil
         if good then U.put(box, old()) U.saveSoon() return end
@@ -5091,7 +5097,7 @@ function U.srow(surf, title, sub, o)
     local b = mk("TextButton", { Name = "Row", Text = "", TextTransparency = 1, TextSize = 8, Font = FT.r, Size = UDim2.new(1, 0, 0, 56),
         BackgroundColor3 = C.surf, BackgroundTransparency = 1, BorderSizePixel = 0, AutoButtonColor = false, LayoutOrder = n }, surf)
     U.hair(b, n)
-    local s = { b = b, ctl = {}, wide = o.wide == true and U.L.phone, grow = o.grow ~= false, subText = sub, subCol = C.t2 }
+    local s = { b = b, page = U.scope, ctl = {}, wide = o.wide == true and U.L.phone, grow = o.grow ~= false, subText = sub, subCol = C.t2 }
     s.title = U.tx(b, title, "body", C.t1)
     U.sw[b] = s
     return s
@@ -5128,6 +5134,7 @@ function U.geo(s) -- puts the row's texts and controls in place (again when it i
 end
 function U.sub(s, text, col) -- change a row's sentence
     if not s then return end
+    if s.subText == text and s.subCol == (col or C.t2) then return end
     if s.locked or (s.subText == nil) ~= (text == nil) then s.subText, s.subCol = text, col or C.t2 U.geo(s) return end
     s.subText, s.subCol = text, col or C.t2
     U.put(s.sub, text)
@@ -5234,10 +5241,16 @@ function U.saveSoon()
         S.savePend = false
         if not S.alive or not S.autoload or S.autoload == "" then return end
         local t = U.tm()
-        if t and type(t.hk) == "table" and t.hk.saveAt then t.hk.saveAt = 0 return end
-        local c = S.config
-        pcall(saveConfig, S.autoload)
-        S.config = c
+        if t and not U.stopped(t) and type(t.hk) == "table" and t.hk.saveAt then t.hk.saveAt = 0 return end
+        -- (after Stop the module's housekeeping rests, so it is written here - with "start when it loads" as the
+        -- file has it: Stop is for now, only a tap on that switch itself is for good)
+        local c, a = S.config, CFG.AutoStart
+        if a == false and not S.autoTap then
+            local old = (readIf(F.cfg .. "/" .. S.autoload .. ".txt") or ""):match("B|AutoStart|(%d)")
+            CFG.AutoStart = old ~= "0"
+        end
+        if t and type(t.uiSave) == "function" then pcall(t.uiSave, S.autoload) else pcall(saveConfig, S.autoload) end
+        CFG.AutoStart, S.config = a, c
     end)
 end
 -- ---- controls the team module decides about
@@ -5260,10 +5273,32 @@ function U.tm() -- the team module, while it runs
     local t = genv.SAB_TEAM
     return type(t) == "table" and t.alive == true and t or nil
 end
+function U.stopped(t) -- the user's Stop, as the module sees it: it then leaves the ghost, the frame rate ... alone
+    if not t or type(t.userStop) ~= "function" then return false end
+    local ok, r = pcall(t.userStop)
+    return ok and r == true
+end
+function U.isOn() -- farming. A job of the team module sets S.running off for a moment: that is not a Stop.
+    return S.running or (CFG.AutoStart and not S.capHit and U.tm() ~= nil)
+end
+function U.toggleRun() -- Start / Stop
+    S.autoTap = nil
+    if not U.isOn() then S.stopAsk = nil setRunning(true)
+    else
+        S.stopAsk = true -- (pressed during such a job, which switches the farm back on when it ends: U.holdStop)
+        if S.running then setRunning(false) else CFG.AutoStart, S.reason = false, "stopped" note("STOP") end
+    end
+    if U.paintNow then pcall(U.paintNow) end
+end
+function U.holdStop()
+    if not S.stopAsk then return end
+    if CFG.AutoStart then S.stopAsk = nil elseif S.running then setRunning(false) end
+end
 function U.teamSync()
     local t = U.tm()
-    if t == U.teamSeen then return end
-    U.teamSeen = t
+    local stop = U.stopped(t)
+    if t == U.teamSeen and stop == U.stopSeen then return end
+    U.teamSeen, U.stopSeen = t, stop
     for _, n in ipairs(U.copyKeys(U.locks)) do U.managed(n, nil) end
     if t and type(t.managedUI) == "function" then pcall(t.managedUI, U) end
 end
@@ -5275,6 +5310,7 @@ function U.money(n, short) -- 5.52e23 -> "552 Sp"
     while math.abs(n) >= 1000 and i < #SUF do n, i = n / 1000, i + 1 end
     local s = string.format(short and (n >= 100 and "%.0f" or "%.1f") or "%.2f", n)
     if s:find(".", 1, true) then s = s:gsub("%.?0+$", "") end
+    if s == "1000" and i < #SUF then s, i = "1", i + 1 end -- (999.96 rounded up)
     return s .. (i > 1 and ((i > 4 and " " or "") .. SUF[i]) or "")
 end
 function U.dur(s) -- 3840 -> "1 h 4 min"
@@ -5383,7 +5419,7 @@ U.names = {
     but = { "ixT", "bestT", "butList" },
     crt = { "crateT", "bcT", "crtList", "crtInfo" },
     pet = { "pbT", "pwT", "pfT", "petList" },
-    team = { "tmT", "tmBuild", "tmBuildNow", "tmLead", "teamList" },
+    team = { "tmT", "tmBuild", "tmBuildNow", "teamList" },
     srv = { "helpT", "helpGT", "gxpT", "srvHelp", "campT", "srvCamp", "ghostT", "srvGhost" },
     adm = { "admBig", "admSub", "shT", "snapT", "admStat" },
     set = { "startT", "rejT", "rejB", "autoB", "pfCalm", "pfLite", "pfBases", "pfHud", "pfRender", "pfFps", "pfMem", "pfInfo",
@@ -5392,7 +5428,7 @@ U.names = {
 }
 for page, list in pairs(U.names) do for _, n in ipairs(list) do U.lazy[n] = page end end
 for _, n in ipairs({ "reason", "tgt", "info", "log", "helpL", "campL", "questL", "arL", "ixL", "sFree", "padL", "butInfo", "pInfo", "planInfo",
-    "tmInfo", "tmList", "admBoost", "admFeed", "cfgMsg", "autoMsg", "rejMsg", "passInfo" }) do U[n] = { Text = "" } end
+    "tmInfo", "tmList", "admBoost", "admFeed", "cfgMsg", "autoMsg", "rejMsg", "passInfo", "tmLead" }) do U[n] = { Text = "" } end
 U.reason.Text = "starting"
 setmetatable(U, { __index = function(t, k)
     local page = rawget(t, "lazy")[k]
@@ -5431,7 +5467,10 @@ function U.evict(page) -- the page's instances, connections and names go; it is 
     U.built[page] = nil
     for _, c in ipairs(U.conns[page] or {}) do pcall(function() c:Disconnect() end) end
     U.conns[page] = nil
+    U.fresh(page .. "List")
     for _, n in ipairs(U.names[page] or {}) do rawset(U, n, nil) end
+    -- (a row's entry holds the row itself: Luau's weak keys do not free such a pair, so it is taken out here)
+    for b, s in pairs(U.sw) do if s.page == page then U.sw[b] = nil end end
     if U.gone[page] then U.gone[page]() end
     for _, o in ipairs(U[page]:GetChildren()) do if o:IsA("GuiObject") then o:Destroy() end end
     U.ord[U[page]] = nil
@@ -5581,7 +5620,8 @@ function U.layout() -- sizes and places of the frame for this screen (again when
     local L = U.L
     U.root.Size, U.scaler.Scale = UDim2.new(0, L.w, 0, L.h), L.scale
     U.railBg.Size = UDim2.new(0, L.side, 1, 0)
-    U.title.Size = UDim2.new(1, 0, 0, L.top)
+    -- (on a phone the first tab sits at that height: the strip starts beside the sidebar)
+    U.title.Position, U.title.Size = UDim2.new(0, L.phone and L.side or 0, 0, 0), UDim2.new(1, L.phone and -L.side or 0, 0, L.top)
     U.brand.Visible, U.brandL.Visible = not L.phone, not L.icons
     U.brand.Size = UDim2.new(0, L.icons and 24 or 140, 0, 28)
     if L.icons then U.brand.Position = UDim2.new(0, 16, 0, 14) else U.brand.Position = UDim2.new(0, 18, 0, 16) end
@@ -5653,21 +5693,28 @@ do
     U.miniO = U.iconBtn(U.mini, "two-stacked-squares", -44, 10)
 end
 -- ---- one line that comes and goes
-function U.bubble(parent, text, icon, col) -- 40 high; returns the frame and its width
-    local w = U.wide(text, "smallm") + 28 + (icon and 28 or 0)
-    local f = mk("Frame", { Name = "Bubble", Size = UDim2.new(0, w, 0, 40), BackgroundColor3 = C.ctl2, BorderSizePixel = 0, ZIndex = 20 }, parent)
+function U.bubble(parent, text, icon, col, most) -- 40 high, more when the text takes 2 or 3 lines; returns the frame and its size
+    local side = 28 + (icon and 28 or 0)
+    local w, h = U.wide(text, "smallm") + side, 40
+    if most and w > most then
+        local lines = math.min(3, math.ceil((w - side) * 1.08 / (most - side)))
+        w, h = most, 22 + 17 * lines
+    end
+    local f = mk("Frame", { Name = "Bubble", Size = UDim2.new(0, w, 0, h), BackgroundColor3 = C.ctl2, BorderSizePixel = 0, ZIndex = 20 }, parent)
     round(f, 11)
     if icon then U.icon(f, icon, 18, col, UDim2.new(0, 14, 0, 11)) end
-    U.tx(f, text, "smallm", C.t1, UDim2.new(0, icon and 42 or 14, 0, 0), UDim2.new(1, icon and -56 or -28, 1, 0))
-    return f, w
+    local l = U.tx(f, text, "smallm", C.t1, UDim2.new(0, icon and 42 or 14, 0, 0), UDim2.new(1, icon and -56 or -28, 1, 0))
+    l.TextWrapped = h > 40
+    return f, w, h
 end
 function U.hint(text) -- beside the floating button, for when the window is away
     if U.hintF then U.hintF:Destroy() U.hintF = nil end
-    local f, w = U.bubble(U.tgRoot, text)
+    local x = U.spot(U.tgRoot)
+    local f, w = U.bubble(U.tgRoot, text, nil, nil, math.min(420, math.max(x - 20, U.L.vw - x - 72)))
     if not f then return end
     f.BackgroundColor3 = C.win
     U.edge(f)
-    local left = U.spot(U.tgRoot) + 62 + w > U.L.vw
+    local left = x + 62 + w > U.L.vw
     f.Position = UDim2.new(0, left and -(w + 10) or 62, 0, 6)
     U.hintF = f
     task.delay(4, function() if U.hintF == f then U.hintF = nil f:Destroy() end end)
@@ -5678,23 +5725,35 @@ function U.toast(text, kind) -- at the bottom of the window for 3 s, one at a ti
     if S.hidden or U.isMini then U.hint(text) return end
     if U.toastF then U.toastF:Destroy() U.toastF = nil end
     local t, L = U.TOAST[kind or "good"] or U.TOAST.good, U.L
-    local f, w = U.bubble(U.body, text, t[1], t[2])
+    local f, w, h = U.bubble(U.body, text, t[1], t[2], math.min(440, L.w - L.side - 32))
     if not f then return end
-    w = math.min(w, L.w - L.side - 16)
-    f.Size = UDim2.new(0, w, 0, 40)
-    f.Position = UDim2.new(0, L.side + math.floor((L.w - L.side - w) / 2), 1, -56)
+    f.Position = UDim2.new(0, L.side + math.floor((L.w - L.side - w) / 2), 1, -16 - h)
     U.toastF = f
-    task.delay(3, function() if U.toastF == f then U.toastF = nil f:Destroy() end end)
+    task.delay(h > 40 and 6 or 3, function() if U.toastF == f then U.toastF = nil f:Destroy() end end)
 end
 -- ---- a list under a field or chip: items = { text, ... }, take(i, text)
-function U.menuOff() if U.menuF then U.menuF:Destroy() U.menuF = nil end end
+-- It closes with a tap anywhere else (the game too), when the page is scrolled and when another page is opened.
+function U.menuOff()
+    if not U.menuF then return end
+    U.fresh("menu")
+    U.menuF:Destroy()
+    U.menuF = nil
+end
 function U.menu(anchor, items, cur, take, width)
     U.menuOff()
     if #items == 0 then return end
     local L, m = U.L, 8
     local cover = mk("TextButton", { Name = "Menu", Text = "", BackgroundTransparency = 1, AutoButtonColor = false, Size = UDim2.new(1, 0, 1, 0), BorderSizePixel = 0, ZIndex = 15 }, U.body)
     U.menuF = cover
-    cover.MouseButton1Click:Connect(U.menuOff)
+    U.conns.menu = {}
+    local function on(sig, fn) table.insert(U.conns.menu, sig:Connect(fn)) end
+    on(cover.MouseButton1Click, U.menuOff)
+    pcall(function() on(U[U.tab]:GetPropertyChangedSignal("CanvasPosition"), U.menuOff) end)
+    on(UIS.InputBegan, function(i) -- a press outside the window
+        if i.UserInputType ~= Enum.UserInputType.MouseButton1 and i.UserInputType ~= Enum.UserInputType.Touch then return end
+        local p, o, q = i.Position, U.body.AbsolutePosition, U.body.AbsoluteSize
+        if p.X < o.X or p.Y < o.Y or p.X > o.X + q.X or p.Y > o.Y + q.Y then U.menuOff() end
+    end)
     local a, b, z = anchor.AbsolutePosition, U.body.AbsolutePosition, anchor.AbsoluteSize
     local x, y, w = (a.X - b.X) / L.scale, (a.Y - b.Y) / L.scale, math.max(width or 0, z.X / L.scale)
     local h = math.min(#items * 36 + 8, 8 * 36 + 8, L.h - 2 * m)
@@ -5709,7 +5768,7 @@ function U.menu(anchor, items, cur, take, width)
         local r = mk("TextButton", { Text = "", BackgroundTransparency = 1, BorderSizePixel = 0, AutoButtonColor = false, Position = UDim2.new(0, 0, 0, (i - 1) * 36),
             Size = UDim2.new(1, 0, 0, 36) }, s)
         U.tx(r, t, i == cur and "smallb" or "small", i == cur and C.t1 or C.t2, UDim2.new(0, 12, 0, 0), UDim2.new(1, -20, 1, 0))
-        r.MouseButton1Click:Connect(function() U.menuOff() take(i, t) end)
+        on(r.MouseButton1Click, function() U.menuOff() take(i, t) end)
     end
 end
 -- a second tap within 4 s does it; the button says so meanwhile
@@ -5810,7 +5869,7 @@ U.def.shT = onoff("GRAB SHOWER", "Shower")
 U.def.snapT = { get = function() return "SNAP GLAZE: " .. (CFG.SnapGlaze ~= false and "ON" or "OFF") end, act = function() CFG.SnapGlaze = CFG.SnapGlaze == false end }
 U.def.pbT, U.def.pwT, U.def.pfT = onoff("AUTO ADOPT", "PetBuy"), onoff("AUTO WISH", "PetWish"), onoff("AUTO FUSE", "AutoFuse")
 U.def.ghostT = { get = function() return PF.GHOST[PF.ghostMode()][1] end, act = PF.cycleGhost }
-U.def.startT = onoff("START FARMING ON LOAD", "AutoStart")
+U.def.startT = onoff("START FARMING ON LOAD", "AutoStart", function() S.autoTap, S.stopAsk = true, nil end)
 U.def.rejT = onoff("AUTO REJOIN", "Rejoin")
 U.def.pfCalm = { get = function() return "NO ANIMATIONS: " .. (CFG.Calm and "ON" or "OFF") end, act = function() PF.calm(not CFG.Calm) end }
 U.def.pfLite = { get = function() return "LITE MODE: " .. (CFG.Lite and "ON" or "OFF") end, act = function() PF.lite(not CFG.Lite) end }
@@ -5880,7 +5939,7 @@ U.pages.farm = function(P)
     H.sub = U.tx(pn, "", "small", C.t2, UDim2.new(0, L.spad + 17, 0, 39), UDim2.new(1, -(2 * L.spad + 17 + 118), 0, 18))
     U.startB = U.btn(pn, "Start", { big = true, icon = "play-small", w = 106 })
     U.startB.Position = UDim2.new(1, -(L.spad + 106), 0, 14)
-    click(U.startB, function() setRunning(not S.running) if U.paintNow then U.paintNow() end end)
+    click(U.startB, U.toggleRun)
     -- the stick: the best butters in your stack against its room, with the marks of a butter wrapper
     local st = U.box(pn, L.spad, 74, { 1, -2 * L.spad }, 84)
     H.stick = st
@@ -5990,7 +6049,7 @@ function U.stickSet(H, n, cap) -- n best butters of cap
         m.f.BackgroundColor3 = m.x < p and C.markOn or C.markOff
     end
 end
-function U.meter(H, L, best, derby, other, free) -- a square per station: best butter, Derby, anything else, free
+function U.meter(H, L, best, derby, other, free, plain) -- a square per station: best butter, Derby, anything else, free
     local n = best + derby + other + free
     if #H.cell ~= n then
         for _, c in ipairs(H.cell) do c:Destroy() end
@@ -6005,21 +6064,30 @@ function U.meter(H, L, best, derby, other, free) -- a square per station: best b
     for i, c in ipairs(H.cell) do
         U.prop(c, "BackgroundColor3", i <= best and C.butter or (i <= best + derby and C.cream or (i <= best + derby + other and C.other or C.ctl)))
     end
-    local x = L.spad
-    for i, k in ipairs({ { best, " best" }, { derby, " Derby" }, { other, " waxing" }, { free, " free" } }) do
+    -- the legend under it: only what there is, on a second line when one is too short
+    local rows = math.ceil(n / 12)
+    local top = 52 + math.max(2, rows) * (n > 24 and 17 or 24)
+    if n > 24 and rows < 3 then top = 100 end
+    local x, y, room = L.spad, top, (L.inner - L.gap) / 2 - L.spad
+    for i, k in ipairs({ { best, " best" }, { derby, plain and " busy" or " Derby" }, { other, " other" }, { free, " free" } }) do
         local e = H.keys[i]
-        local on = k[1] > 0 or i == 4
+        local on = k[1] > 0
         U.prop(e.d, "Visible", on) U.prop(e.l, "Visible", on)
         if on then
             local t = k[1] .. k[2]
-            local w = U.wide(t, "tiny") + 2
+            local w = U.wide(t, "tiny") + 1
+            if x + 13 + w > room then x, y = L.spad, y + 18 end
             U.put(e.l, t)
-            U.prop(e.d, "Position", UDim2.new(0, x, 0, 104), x)
-            U.prop(e.l, "Position", UDim2.new(0, x + 13, 0, 100), x)
+            U.prop(e.d, "Position", UDim2.new(0, x, 0, y + 4), x .. ":" .. y)
+            U.prop(e.l, "Position", UDim2.new(0, x + 13, 0, y), x .. ":" .. y)
             U.prop(e.l, "Size", UDim2.new(0, w, 0, 16), w)
             x = x + 13 + w + 9
         end
     end
+    local ny = y + (y > top and 22 or 28)
+    U.prop(H.next, "Position", UDim2.new(0, L.spad, 0, ny), ny)
+    local h = math.max(162, ny + 34)
+    U.prop(H.two, "Size", UDim2.new(1, 0, 0, h), h)
 end
 
 -- ---- AUTOFARM: the loop, and the things you can do by hand
@@ -6080,7 +6148,7 @@ U.pages.run = function(P)
         S.plot = findPlot() or S.plot
         local c, h = char(), S.plot and S.plot:FindFirstChild("RolledSquishyPlaceHolder")
         if not (c and h and h:IsA("BasePart")) then note("SET PAD: need character and plot") U.toast("Your character or plot has not loaded yet", "warn") return end
-        if PF.hold then U.toast("You are hidden under the ground: switch the ghost off first", "warn") return end
+        if PF.hold then U.toast(U.lockOf(U.tgGhost) and "You are hidden under the ground. Tap Stop, switch the ghost off, then stand on the spot" or "You are hidden under the ground: switch the ghost off first", "warn") return end
         S.manualPad = h.CFrame:ToObjectSpace(c.HumanoidRootPart.CFrame)
         savePad(S.manualPad)
         note("collect pad saved at your position")
@@ -6155,7 +6223,9 @@ U.pages.but = function(P)
     LST.bar, LST.view, LST.rar, LST.q = bar, "all", nil, ""
     U.on(bar.box:GetPropertyChangedSignal("Text"), function()
         local q = norm(bar.box.Text)
-        if q ~= LST.q then LST.q = q U.butRender() end
+        if q == LST.q then return end
+        LST.q = q
+        task.delay(0.25, function() if S.alive and LST.bar == bar and LST.q == q then U.butRender() end end)
     end)
     click(bar[1], function() LST.view, LST.rar = "all", nil U.butRender() end)
     click(bar[2], function() LST.view = LST.view == "ticked" and "all" or "ticked" U.butRender() end)
@@ -6187,7 +6257,8 @@ end
 function U.butRender() -- the groups for what is searched and filtered
     if not U.built.but or not rawget(U, "butList") then return end
     local was = U.scope
-    U.scope = "but"
+    U.fresh("butList")
+    U.scope = "butList"
     for _, ch in ipairs(U.butList:GetChildren()) do if ch:IsA("GuiObject") then ch:Destroy() end end
     U.ord[U.butList] = nil
     LST.rows, LST.heads = {}, {}
@@ -6307,7 +6378,8 @@ end
 function CR.build()
     if not rawget(U, "crtList") then return end
     local was = U.scope
-    U.scope = "crt"
+    U.fresh("crtList")
+    U.scope = "crtList"
     for _, ch in ipairs(U.crtList:GetChildren()) do if ch:IsA("GuiObject") then ch:Destroy() end end
     CR.boxes, CR.rows = {}, {}
     local list = U.crateRows()
@@ -6345,11 +6417,15 @@ U.pages.pet = function(P)
     H.team = {}
     for i, k in ipairs({ "farm", "full", "glaze", "wax" }) do H.team[k] = U.kvRow(f, U.ROLES[k]) end
     H.fuse = U.note(P, "")
+    H.note, H.noteI = U.note(P, "The team picks what to adopt and wish for. Keep one to set it yourself.", "lock-closed")
+    H.note.Parent.Visible = false
     local bar = U.searchBar(P, "Search pets", { "All", "In a team", "Turned on" })
     H.bar, H.q, H.view = bar, "", 1
     U.on(bar.box:GetPropertyChangedSignal("Text"), function()
         local q = norm(bar.box.Text)
-        if q ~= H.q then H.q = q PX.build() end
+        if q == H.q then return end
+        H.q = q
+        task.delay(0.25, function() if S.alive and U.lit.pet == H and H.q == q then PX.build() end end)
     end)
     for i = 1, 3 do click(bar[i], function() H.view = i PX.build() end) end
     U.petList = mk("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, BorderSizePixel = 0,
@@ -6369,12 +6445,18 @@ function PX.paintRow(name)
     local a, w, k = PX.state(name)
     r.st = { b = a, w = w, f = k and "KEEP" or "AUTO" }
     U.put(r.b, a == "" and "Adopt" or (a == "BIG" and "Big only" or "Any size"))
+    local dim = (U.petLocked(name) and 0.45) or 0
     for b, on in pairs({ [r.b] = a ~= "", [r.w] = w, [r.f] = k }) do
-        U.prop(b, "BackgroundTransparency", on and 0 or 1)
+        local d = b ~= r.f and dim or 0
+        U.prop(b, "BackgroundTransparency", on and d or 1)
         U.prop(b, "TextColor3", on and C.t1 or C.t2)
+        U.prop(b, "TextTransparency", d)
     end
 end
+-- (with the team module both chips are set from its wanted list every minute, but for a pet marked Keep)
+function U.petLocked(name) return U.tm() ~= nil and tonumber((CFG.Pets[name] or {}).f) ~= -1 end
 function PX.flag(name, f) -- b: off -> any size -> Big only -> off; w: wish; f: keep (never fuse) or as the plan says
+    if f ~= "f" and U.petLocked(name) then U.toast("The team sets this one. Tap Keep first to set it yourself", "lock") return end
     local w = CFG.Pets[name] or {}
     if f == "f" then w.f = tonumber(w.f) ~= -1 and -1 or nil
     elseif f == "b" then
@@ -6421,7 +6503,7 @@ function U.petStatus(name, d) -- the few words after a pet's name; true when it 
     local got, want = h[v] or 0, g[v] or 0
     if v == "" then return ("%d of %d"):format(math.min(got, want), want), have >= need end
     if have >= need and got >= want then return ("%s %d of %d"):format(v, want, want), true end
-    return ("%s %d of %d, %d of %d copies"):format(v, math.min(got, want), want, math.min(have, need), need), false
+    return ("%s %d of %d"):format(v, math.min(got, want), want), false, ("%d/%d copies"):format(math.min(have, need), need)
 end
 function PX.live() -- once a second while the page is open: wish timers and status lines
     if not PX.built then PX.build() return end
@@ -6432,14 +6514,18 @@ function PX.live() -- once a second while the page is open: wish timers and stat
     PX.liveD = d
     if fresh then PX.liveFull = now() end
     for n, r in pairs(PX.rows) do
-        if fresh then r.stat = FU.status(n, d) r.word, r.full = U.petStatus(n, d) end
+        if fresh then r.stat = FU.status(n, d) r.word, r.full, r.more = U.petStatus(n, d) end
+        if fresh then PX.paintRow(n) end -- (what the team module changed)
         local mins = w[n] and math.ceil(w[n] / 60)
         r.desc.Text = (mins and ("wishing %dm | "):format(mins) or "") .. (r.stat and (r.stat .. " | ") or "") .. r.boostText
+        -- the size first, then the wish, the copies only where there is room
         local tail = r.word or ""
-        if mins then tail = (tail ~= "" and tail .. ", " or "") .. ("wish ends in %d min"):format(mins) end
+        if mins then tail = (tail ~= "" and tail .. ", " or "") .. ("wish %d min"):format(mins) end
+        if r.more and U.wide(r.nice .. "  ", "body") + U.wide(tail .. ", " .. r.more, "tiny") <= U.L.sinner - 194 then tail = tail .. ", " .. r.more end
         U.put(r.name, tail == "" and r.nice or (r.nice .. "  " .. U.part(tail, "tiny", (r.full and not mins) and C.good or C.t2)))
     end
     if not H then return end
+    U.prop(H.note.Parent, "Visible", U.tm() ~= nil)
     local buy, wish = PX.buyMsg or "", PX.wishMsg or ""
     local n, max = d and #(d.pets or {}) or 0, d and tonumber(d.maxOwned) or 60
     local cr = tonumber(plr:GetAttribute("PetWishCredits")) or 0
@@ -6468,7 +6554,8 @@ function U.stop(s) return (s:gsub("[%.%s]*$", ".")) end -- ends with one full st
 function PX.build()
     if not rawget(U, "petList") then PX.built = false return end
     local I, H, was = PX.info(), U.lit.pet or {}, U.scope
-    U.scope = "pet"
+    U.fresh("petList")
+    U.scope = "petList"
     for _, ch in ipairs(U.petList:GetChildren()) do if ch:IsA("GuiObject") then ch:Destroy() end end
     U.ord[U.petList] = nil
     PX.rows, PX.liveAt, PX.liveFull = {}, 0, 0
@@ -6563,9 +6650,8 @@ function TM.build()
     end)
     U.sect(P, "Which team when")
     f = U.surf(P)
-    local function picker(k, title, sub, pre) -- a tap takes the next team, the arrow opens the list
-        local s = U.srow(f, title, sub, { wide = pre ~= nil })
-        if pre then pre(s) end
+    local function picker(k, title, sub) -- a tap takes the next team, the arrow opens the list
+        local s = U.srow(f, title, sub)
         local b = mk("TextButton", { Text = "", Font = FT.m, TextSize = U.KIND.body[2], TextColor3 = C.t1, BackgroundColor3 = C.well, BorderSizePixel = 0, AutoButtonColor = true,
             TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.new(0, 148, 0, 36) }, s.b)
         round(b, 9)
@@ -6586,15 +6672,7 @@ function TM.build()
     end
     picker("TeamNormal", "Everyday", "Money and luck, most of the time.")
     picker("TeamFull", "All stations busy", "Money and wax speed.")
-    picker("TeamGlaze", "Glazing", "Worn just before a wax finishes.", function(s)
-        U.tmLead = U.add(s, U.field(s.b, tostring(CFG.GlazeLead), "45", 118, "s before"), 118, 36)
-    end)
-    U.commit(U.tmLead, function(t)
-        local n = tonumber(t)
-        if not (n and n >= 5 and n <= 600) then return false, "Use 5 to 600 seconds" end
-        CFG.GlazeLead = math.floor(n)
-        return true
-    end, function() return tostring(CFG.GlazeLead) end)
+    picker("TeamGlaze", "Glazing", ("Goes on %d s before a wax finishes."):format(TM.lead()))
     picker("TeamWax", "Placing wax", "Gives new waxes a head start.")
     H.count = U.sect(P, "Your waxes", " ")
     H.surf = U.surf(P, 0)
@@ -6613,7 +6691,7 @@ function TM.paint()
         U.put(b, v == "" and "None" or (have[v] and v or (v .. ", missing")))
         U.prop(b, "TextColor3", (v ~= "" and not have[v]) and C.bad or (v == "" and C.t2 or C.t1))
     end
-    if rawget(U, "tmLead") then U.put2(U.tmLead, tostring(CFG.GlazeLead)) end
+    U.tmLead.Text = tostring(CFG.GlazeLead)
     U.tmInfo.Text = (TM.msg or "") .. ("\nswitches %d | finished %d | glazed %d | fused %d"):format(TM.switches, TM.finished, TM.glazed, FU.fused)
         .. (FU.buildMsg ~= "" and ("\n" .. FU.buildMsg) or "")
     local t, L, list = PX.srv(), {}, TM.list or {}
@@ -6813,7 +6891,8 @@ U.pages.set = function(P)
     U.pfHud = U.switch(f, "HIDE GAME HUD: OFF", "Hide the game's menus")
     U.pfRender = U.switch(f, "STOP 3D: OFF", "Turn off 3D", "Blanks the world behind this window: saves the most.")
     U.pfFps = U.segs(f, "FPS CAP: GAME", "Frame rate limit", "Lower keeps the computer cooler.", { { "Off", "GAME" }, { "30", "30" }, { "15", "15" }, { "10", "10" } }, function(i) U.setFps(PF.CAPS[i]) end)
-    s = U.srow(f, "Rejoin when memory passes", "0 means never.")
+    s = U.srow(f, "Rejoin when memory passes", "Helping pauses before that. 0 means never.")
+    H.mem = s
     U.pfMem = U.add(s, U.field(s.b, tostring(CFG.MemLimit), "1250", 104, "MB"), 104, 36)
     s.box = U.pfMem
     U.sw[U.pfMem] = s
@@ -6980,6 +7059,7 @@ function U.altPaint(v)
             local col = (e.state == "gone" and C.bad) or (e.state ~= "ok" and C.warn) or C.good
             U.prop(r.dot, "BackgroundColor3", col)
             U.put(r.name, e.name)
+            U.prop(r.name, "Font", e.me and FT.b or FT.m) -- (this window's own account)
             U.put(r.sub, e.sub)
             U.prop(r.sub, "TextColor3", e.state ~= "ok" and (e.state == "gone" and C.bad or C.warn) or C.t2)
             r.why = e.why
@@ -7012,7 +7092,7 @@ U.paint.farm = function(txt, lvl)
     local H, t = U.lit.home, U.tm()
     if not H then return end
     local L = U.L
-    local on, tn = S.running, targetNames()
+    local on, tn = U.isOn(), targetNames()
     -- what it is doing
     U.put(H.now, S.capHit and U.say(txt) or (on and U.say(txt) or "Stopped"))
     U.prop(H.dot, "BackgroundColor3", (S.capHit and C.bad) or (not on and C.t3) or (lvl == "bad" and C.warn) or C.good)
@@ -7028,6 +7108,7 @@ U.paint.farm = function(txt, lvl)
         sub = (#tn == 0 and "Buying what the Index needs." or (#tn <= 2 and "Buying " .. table.concat(tn, " and ") .. "." or "Buying " .. #tn .. " kinds of butter."))
             .. (nxt and ((L.phone and " Next cash in " or " Next cash pickup in ") .. (nxt < 120 and nxt .. " s" or U.dur(nxt)) .. ".") or " Cash pickup is off.")
     end
+    if U.wide(sub, "small") > L.inner - 2 * L.spad - 135 then sub = sub:gsub("^Buying .- and .-%.", "Buying 2 kinds of butter.") end
     U.put(H.sub, sub)
     U.prop(H.sub, "TextColor3", (#tn == 0 and not IX.any()) and C.warn or C.t2)
     U.put(U.startB, on and "Stop" or "Start")
@@ -7126,11 +7207,7 @@ function U.homeStations(H, t)
     best = math.min(best, busy)
     derby = math.min(derby, busy - best)
     if t then U.meter(H, U.L, best, derby, busy - best - derby, free)
-    else -- (what they wax is not sorted without the team module: all busy ones alike)
-        U.meter(H, U.L, 0, busy, 0, free)
-        U.put(H.keys[2].l, busy .. " busy")
-    end
-    U.prop(H.two, "Size", UDim2.new(1, 0, 0, total > 36 and 180 or 162), total > 36)
+    else U.meter(H, U.L, 0, busy, 0, free, true) end -- (what they wax is not sorted without the team module: all busy ones alike)
     U.put(H.busy, ("%d of %d busy"):format(busy, total))
     local z = list[1]
     U.put(H.next, z and ("Next one done in " .. U.dur(z.ends - PX.srv())) or (busy > 0 and "Reading the times" or "Nothing is waxing"))
@@ -7214,6 +7291,7 @@ U.paint.set = function()
     if not H then return end
     U.put(U.pfInfo, ("%d fps, %s in use"):format(math.floor(PF.fps + 0.5), PF.memReal and ("%.1f GB"):format(PF.memReal / 1024) or "memory not read yet"))
     U.put2(U.pfMem, tostring(CFG.MemLimit))
+    U.put(H.mem.title, (S.rejoining or U.tm()) and "Pause helping when memory passes" or "Rejoin when memory passes")
     if H.size then U.put(H.size, "WINDOW: " .. (S.winSize or "Normal")) end
     local there = U.booted() or U.execThere == true
     U.put(U.autoB, there and "Installed" or "Install")
@@ -7350,7 +7428,7 @@ local function setHidden(v)
     U.view()
     if v and not S.hinted then
         S.hinted = true
-        U.hint((S.running and "Still farming. " or "") .. "Tap the butter button to open the window.")
+        U.hint((U.isOn() and "Still farming. " or "") .. "Tap the butter button to open the window.")
     elseif not v and U.hintF then U.hintF:Destroy() U.hintF = nil end
 end
 makeDraggable(U.tgBtn, U.tgRoot, function(moved)
@@ -7371,7 +7449,7 @@ click(U.minB, function()
     U.view()
 end)
 click(U.miniO, function() U.isMini = nil U.view() end)
-click(U.miniB, function() setRunning(not S.running) U.view() end)
+click(U.miniB, U.toggleRun)
 makeDraggable(U.mini, U.mini, function() clampIn(U.mini) end)
 -- drag the window by its top strip, and remember where you left it
 makeDraggable(U.title, U.root, function(moved)
@@ -7407,24 +7485,30 @@ local function refresh()
         if S.capHit then txt, lvl = t2, "bad" else txt, lvl = "[stopped] " .. t2, (l2 == "bad") and "bad" or "idle" end
         S.reason, S.level = txt, lvl
     end
+    U.holdStop()
     U.reason.Text = txt
+    local on, t = U.isOn(), U.tm()
+    if on and not S.running and not S.busy then -- (a job of the team module: say what that is)
+        local ok, w = pcall(function() return t.modeWords(t.mode) end)
+        txt, lvl = (ok and type(w) == "string" and w ~= "") and w:match("^[^%.]+") or "Working for the team", "ok"
+    end
     if U.logN ~= S.logN then U.logN = S.logN U.log.Text = table.concat(logs, "\n") end
-    local col = (S.capHit and C.bad) or (S.running and (lvl == "bad" and C.warn or C.good)) or C.t3
+    local col = (S.capHit and C.bad) or (on and (lvl == "bad" and C.warn or C.good)) or C.t3
     U.prop(U.tgDot, "BackgroundColor3", col)
     U.teamSync()
     if S.hidden then return end -- window away: only the little button's dot matters
     if U.isMini then
-        local inc, t = tonumber(plr:GetAttribute("IncomePerSecond")), U.tm()
+        local inc = tonumber(plr:GetAttribute("IncomePerSecond"))
         local f = t and type(t.fill) == "table" and (tonumber(t.fill.at) or -1e9) > -1e8 and t.fill or nil
-        U.put(U.miniL, S.running and U.say(txt) or (S.capHit and U.say(txt) or "Stopped"))
+        U.put(U.miniL, on and U.say(txt) or (S.capHit and U.say(txt) or "Stopped"))
         U.put(U.miniS, (inc and ("$" .. U.money(inc, true) .. " a second") or ("$" .. U.money(cash()))) .. (f and (", %s of %s"):format(tostring(f.best), tostring(f.cap or 150)) or ""))
-        U.put(U.iconR and U.ic[U.miniB] or U.miniB, U.iconR and (S.running and "stop-small" or "play-small") or (S.running and "II" or ">"))
+        U.put(U.iconR and U.ic[U.miniB] or U.miniB, U.iconR and (on and "stop-small" or "play-small") or (on and "II" or ">"))
         return
     end
     U.prop(U.sideDot, "BackgroundColor3", col)
     U.prop(U.topDot, "BackgroundColor3", col)
-    local say = S.running and U.say(txt) or (S.capHit and "Blocked" or "Stopped")
-    U.put(U.sideL, U.tab == "farm" and (S.running and "Farming" or say) or say)
+    local say = on and U.say(txt) or (S.capHit and "Blocked" or "Stopped")
+    U.put(U.sideL, U.tab == "farm" and (on and "Farming" or say) or say)
     U.put(U.topL, say)
     PF.paintGhost()
     U.syncPage(U.tab)

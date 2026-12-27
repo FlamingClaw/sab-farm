@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 115 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 116 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -2536,7 +2536,8 @@ T.ALTGIVE = G.SAB_TEAM_ALTGIVE or { StarWhale = 1 }
 -- (v115, the user Dec 26 19:30: "You can buy polar bears on alts. Make sure it's not just normal, get enough to make
 -- them huge using the main account") one Huge Polar Bear per alt (+26% wax speed, Legendaries too): every account adopts
 -- and wishes copies ($6B each, game cash), the main fuses 9 into a Huge and hands it to the alt.
-T.PETGOALS = G.SAB_TEAM_PETGOALS or { NebulaSeahorse = { default = 1, trashgame6o9 = 7 }, PolarBear = { default = 1, [MAIN] = 0 } }
+-- (v116, 19:42: "make sure wtv pets u get are huge version") One for the main too: its team had taken a Big one.
+T.PETGOALS = G.SAB_TEAM_PETGOALS or { NebulaSeahorse = { default = 1, trashgame6o9 = 7 }, PolarBear = { default = 1 } }
 local function petGoalFor(n, who)
   local g = T.PETGOALS[n]
   if not g then return nil end
@@ -4235,7 +4236,18 @@ function T.derbyHooks()
       end
       if role == "away" then return T.awayScore(FU, list) end
       -- (v114: the main wears its farm team all the time while the share runs - a Snail for its second Eagle)
-      if role == "farm" and T.role == "main" and not FU.dreaming and T.snailOn() then return oS(role, list, ...) + T.snailBonus(T.capOf(FU, list)) end
+      -- (v116: and what its Legendaries get from wax speed. It finds ~30 best butters an hour and its stations take 6-14,
+      -- so luck counts less while the share runs: a Polar Bear takes the Kitsune's place, not an income pet's.)
+      if role == "farm" and T.role == "main" and not FU.dreaming and T.dw.share == true and T.dw.on == true then
+        local cap, soc = T.capOf(FU, list)
+        local v = oS(role, list, ...) + T.shortBonus(cap, soc)
+        if T.snailOn() then v = v + T.snailBonus(cap, soc) end
+        if G.SAB_TEAM_MAINLUCK ~= true then
+          local L = cap("luck") + (soc.socialLuck or 0)
+          v = v - 0.7 * math.log(1 + L) + 0.25 * math.log(7 + L)
+        end
+        return v
+      end
       -- (Dec 25: an account that shares a pet keeps it on in its glaze team too - worn ~27 s at every finish)
       if role == "glaze" and not FU.dreaming then return oS(role, list, ...) + T.socialBonus(list) end
       return oS(role, list, ...)
@@ -4266,6 +4278,18 @@ end
 -- SAB_TEAM_SOCIAL_OLD = true: as before.
 T.SOCIAL = G.SAB_TEAM_SOCIAL_OLD == true and { FlamedYou2 = "BobaAxolotl", Lightning_God121 = "Elephant" }
   or { Trashgame6o9o = "Swan", Lightning_God121 = "Elephant", PINKYSAYSG = "Goldfish" }
+-- (v116, the user Dec 26 19:44: "there are pets that give boost to everyone in the guild so maybe you can work out some
+-- logic that maximizes and makes use of that") Only the best one of a kind counts, so one giver each is enough - but a
+-- giver takes its pet off for the ~4 s of every placement: with 24 stations on Legendaries the Elephant is off ~18% of
+-- the time, for all six. So an alt whose stack is full (its third slot is worth nothing for the Derby then) wears a
+-- second one: FlamedYou2 the Elephant (it owns 24), trashgame6o9 the Swan. Off: SAB_TEAM_SOCIAL2 = false.
+T.SOCIALFULL = { FlamedYou2 = "Elephant", trashgame6o9 = "Swan" }
+function T.socialWant()
+  if G.SAB_TEAM_SOCIAL == false then return nil end
+  if T.SOCIAL[T.me] then return T.SOCIAL[T.me] end
+  if G.SAB_TEAM_SOCIAL2 ~= false and T.full == true and T.dw.share == true and T.dw.on == true then return T.SOCIALFULL[T.me] end
+  return nil
+end
 -- What the others share with this account (attribute GuildPetGifts, lines "socialIncome|0.175|name|pet"; only the
 -- best one of a kind counts, one's own included). CHURN's team choice did not know: the main wore a Boba Axolotl and
 -- an Elephant of its own in its FULL team next to the alts' ones - two slots for nothing. Now a shared boost counts as
@@ -4292,6 +4316,7 @@ function T.shareTick()
   end
   table.sort(sig)
   sig = table.concat(sig, " ")
+  if T.role == "alt" and not T.SOCIAL[T.me] and T.socialWant() then sig = sig .. " (I share the " .. T.socialWant() .. ")" end
   Q.now = cur
   if sig == Q.sig then return false end
   Q.sig = sig
@@ -4355,7 +4380,7 @@ function T.awayScore(FU, list)
   return 1650 * cap("offline") + 60000 * waxes / 180 * FU.glazeGain(cap("glaze"), cap("glazeUp"))
 end
 function T.socialBonus(list)
-  local want = G.SAB_TEAM_SOCIAL ~= false and T.SOCIAL[T.me]
+  local want = T.socialWant()
   if not want then return 0 end
   local b = 0
   for _, p in ipairs(list or {}) do

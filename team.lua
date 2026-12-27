@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 117 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 118 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -2877,7 +2877,10 @@ local function econCompute()
       table.sort(pool, function(x, y) if (x.a.role == "main") ~= (y.a.role == "main") then return x.a.role == "main" end return x.u > y.u end)
       local have = 0
       for _, x in ipairs(pool) do have = have + x.u end
-      if (high or needU > have) and not nb then e.wanted[n] = true end
+      -- (v118, the user Dec 26 20:31: "stop farming for any more pets on all accounts now ... Only farm huge pets for what's
+      -- necessary for our accounts") The Cosmics' open-ended flow (v62) is off: a pet is adopted and wished only while an
+      -- account misses one of its own teams' Huges. What is owned stays. The old way: SAB_TEAM_PETSTOCK = true.
+      if ((high and G.SAB_TEAM_PETSTOCK == true) or needU > have) and not nb then e.wanted[n] = true end
       local res = 0
       for _, x in ipairs(pool) do
         if nb and x.v ~= "Huge" then

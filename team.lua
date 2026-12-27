@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 114 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 115 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -224,6 +224,16 @@ local function seated() local h = humanoid() return h ~= nil and h.Sit == true e
 -- trades not started). The exceptions, really important: a Limited in an alt's hand (taken to the
 -- main at once, its own branch) and a pet trade already under way. Off: getgenv().SAB_TEAM_CAMPFIRST = false.
 T.campFirst = false
+-- (v115, the user Dec 26 19:30: "All alt accounts can skip campfire, the main can sit on it ... Unless u think getting up
+-- and coming back is time consuming and it's js better if it keeps farming then we don't need anything on campfire")
+-- While the fixed Derby share runs nobody goes: with the alts away the fire is worth +50% for the ~8 minutes an hour
+-- instead of +300%, and with a Legendary done every ~30 s on the main it would be up most of the time anyway. Without
+-- a share the old rule is back. Off: getgenv().SAB_TEAM_CAMPSKIP = false (one account goes to the fire again).
+function T.campSkip()
+  if G.SAB_TEAM_CAMPSKIP == false or type(T.derbyShareN) ~= "function" then return false end
+  local ok, n = pcall(T.derbyShareN)
+  return ok and (tonumber(n) or 0) > 0
+end
 local function standUp(force)
   if T.campFirst and not force then return end
   pcall(function() RS.Remotes.LeaveSeat:FireServer() end)
@@ -1495,7 +1505,7 @@ local function altTick()
     SAB.CF.nextAt = 0
   end
   T.mode = (T.bestOnly and ("best only: " .. tostring(BEST) .. (full and (" (my stack is full of them: " .. F.best .. "/" .. F.cap .. (T.glazeHere and ", glaze-farming them here: the main's stations are all busy)" or ", none waxed here)")) or (T.starter and " (new account: climbing with the best butter it can afford, the team sends the best one)" or ""))) or ((P.need or guildLate) and "keep+wax (quest)" or "sell (pulls go on)")) .. (giftWaiting and (C.Targets[key(held)] and ", gift to wax" or ", gift to sell") or "")
-    .. (wantUp and ", campfire waits" or ", campfire on")
+    .. (T.campSkip() and ", no campfire" or wantUp and ", campfire waits" or ", campfire on")
     .. (T.dw.n > 0 and (" | Derby waxes %d/%d"):format(T.dw.live or 0, T.dw.n) or "")
   if T.dm.on then T.mode = ("ALL IN for the Derby until %s: %d stations wax for help points"):format(os.date("%H:%M", T.dm.till), T.dw.live or 0) end
 end
@@ -2430,7 +2440,7 @@ local function mainTick()
       return
     end
     if not C.Campfire then C.Campfire = true SAB.CF.nextAt = 0 end
-    T.mode = (held and isTop(held)) and T.mode or (T.isFeed(held) and ("holding " .. tostring(held) .. ", no alt has room") or "campfire")
+    T.mode = (held and isTop(held)) and T.mode or (T.isFeed(held) and ("holding " .. tostring(held) .. ", no alt has room") or T.campSkip() and "rolling, all my stations are busy" or "campfire")
   end
 end
 
@@ -2523,7 +2533,10 @@ T.ALTGIVE = G.SAB_TEAM_ALTGIVE or { StarWhale = 1 }
 -- on any account") Exact Huge counts per account (default = every account): bought, wished and fused
 -- up to these and no further - not the open-ended Exotic / Cosmic flow. trashgame6o9 holds the 7 (the
 -- alt with the most free pet room, 15/70 on Dec 10). getgenv().SAB_TEAM_PETGOALS overrides.
-T.PETGOALS = G.SAB_TEAM_PETGOALS or { NebulaSeahorse = { default = 1, trashgame6o9 = 7 } }
+-- (v115, the user Dec 26 19:30: "You can buy polar bears on alts. Make sure it's not just normal, get enough to make
+-- them huge using the main account") one Huge Polar Bear per alt (+26% wax speed, Legendaries too): every account adopts
+-- and wishes copies ($6B each, game cash), the main fuses 9 into a Huge and hands it to the alt.
+T.PETGOALS = G.SAB_TEAM_PETGOALS or { NebulaSeahorse = { default = 1, trashgame6o9 = 7 }, PolarBear = { default = 1, [MAIN] = 0 } }
 local function petGoalFor(n, who)
   local g = T.PETGOALS[n]
   if not g then return nil end
@@ -2782,7 +2795,8 @@ local UNIT = { [""] = 1, Big = 3, Huge = 9 } -- in copies (the main fuses with t
 local ZERO = { [""] = 0, Big = 0, Huge = 0 }
 T.sellOn = not G.SAB_TEAM_SELL_OFF -- (a dry run: set getgenv().SAB_TEAM_SELL_OFF before loading)
 -- (v114: the Huge Boba the Swan took over from is kept, not sold by itself: it cannot be bought back)
-T.PETKEEP = { BobaAxolotl = true }
+-- (v115: nor the Huge income pet a Polar Bear takes the place of)
+T.PETKEEP = { BobaAxolotl = true, Capybara = true }
 local function econCompute()
   local acc = accounts()
   if #acc == 0 then return nil end
@@ -4203,6 +4217,7 @@ function T.derbyHooks()
   -- (v59: the campfire comes first again - the user, Dec 10; CF.due is CHURN's own)
   CF.due = function(...)
     if G.SAB_TEAM == T and T.dm.on then CF.msg = "all in for the Derby: no campfire" return false end
+    if G.SAB_TEAM == T and T.campSkip() then CF.msg = "the Derby comes first: no campfire" return false end
     return oCF(...)
   end
   -- (v58) the pets a full alt wears between placements: roll speed first (Derby pulls), then income,
@@ -4372,6 +4387,14 @@ function T.snailOn() -- (on from 3 long waxes, off at 1: no flipping while the c
   return T.lm.on == true
 end
 function T.snailBonus(cap, soc) return 0.6 * math.log((1 + cap("waxSpeed") + cap("longWax")) * (1 + (soc.socialWax or 0))) end
+-- (v115) what faster Legendaries bring in Derby points, against the rolls (roll speed counts 1 here): with 12 stations on
+-- them ~57 points a minute come from waxes and ~45 from rolls, with 24 ~115 - so wax speed counts ~1.2 to ~2. Only the
+-- kind that works on every wax (waxSpeed, the shared one), not the Snail's (1 h+ only).
+function T.shortBonus(cap, soc)
+  local D = T.dw
+  if G.SAB_TEAM_SHORTWAX == false or D.share ~= true or D.on ~= true then return 0 end
+  return math.min(2, 0.4 + (tonumber(D.n) or 0) / 15) * math.log((1 + cap("waxSpeed")) * (1 + (soc.socialWax or 0)))
+end
 function T.derbyScore(FU, list)
   local c, hc, cosmic = FU.caps(), FU.hcaps(), FU.cosmic()
   local s, soc, hk, cos = FU.stats(list)
@@ -4397,7 +4420,7 @@ function T.derbyScore(FU, list)
   local snail = 0
   if T.snailOn() then w, snail = 0.05, T.snailBonus(cap, soc) end
   local rolls = (base + cap("luck") + (s.luckyPull or 0) + (soc.socialLuck or 0)) * (1 + cap("newFind"))
-  return math.log(1 + cap("rollSpeed")) + 0.5 * math.log(money) + w * math.log(rolls) + snail + T.socialBonus(list)
+  return math.log(1 + cap("rollSpeed")) + 0.5 * math.log(money) + w * math.log(rolls) + snail + T.shortBonus(cap, soc) + T.socialBonus(list)
 end
 T.ar = { at = 0, stopAt = 0, pausedSince = nil }
 local function freeAutoRoll()
@@ -5935,7 +5958,8 @@ function T.boostPick(now)
   end)
   for _, b in ipairs(list) do
     local go = false
-    if b.kind == "potion" then go = (seat and share >= 0.8 and not T.tierSoon(now)) or full
+    -- (v115: nobody at the fire while the Derby share runs: the potions are not kept for it)
+    if b.kind == "potion" then go = ((seat or T.campSkip()) and share >= 0.8 and not T.tierSoon(now)) or full
     elseif b.kind == "luck" then go = full or (not T.campFirst and share < 0.95 and SAB ~= nil and SAB.S.running == true)
     elseif b.kind == "glaze" and soon and G.SAB_TEAM_GLAZESOON ~= false then
       go = full or soon((tonumber(b.id:match(":(%d+)")) or 15) * 60) >= 5
@@ -7312,7 +7336,7 @@ task.spawn(function()
       if U and U.alt and U.alt.Visible then pcall(T.paint) end
     elseif SAB and SAB.S and SAB.S.alive then
       if T.dm.on then pcall(T.derbyMax) end -- (its end is seen here too, whatever else pauses)
-      T.campFirst = G.SAB_TEAM_CAMPFIRST ~= false and not T.dm.on and workspace:FindFirstChild("NightSeats") ~= nil and not T.tr.active
+      T.campFirst = G.SAB_TEAM_CAMPFIRST ~= false and not T.dm.on and not T.campSkip() and workspace:FindFirstChild("NightSeats") ~= nil and not T.tr.active
       if T.campFirst and not T.campNoted then T.campNoted = true note("TEAM: campfire event - everyone to the campfire (+cash for every camper)") end
       if not T.campFirst then T.campNoted = nil end
       T.stepName = "passState"

@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 118 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 119 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -648,7 +648,7 @@ local function clanState()
   local r = RS.Remotes:FindFirstChild("ClanRequest")
   local ok, v = pcall(function() return r:InvokeServer("state") end)
   local d = ok and type(v) == "table" and type(v.data) == "table" and v.data or nil
-  if not d then return Cn end -- a failed call keeps what was known
+  if not d then Cn.at = os.clock() - 50 return Cn end -- a failed call keeps what was known
   Cn.known = true
   local t = d.tasks
   Cn.need, Cn.open, Cn.done, Cn.n, Cn.left, Cn.texts, Cn.giveRar = false, 0, 0, 0, {}, {}, nil
@@ -1423,9 +1423,9 @@ local function altTick()
   local free = freeStations()
   local need = {}
   for _, k in ipairs(wantIdx()) do need[k] = true end
+  local Cn = clanState()
   for k in pairs(Tg) do Tg[k] = nil end
   -- a guild stack / rare quest still open in the last 3 h before the reset: wax whatever comes
-  local Cn = clanState()
   local guildLate = Cn.inClan and Cn.need and Cn.resetsAt > 0 and Cn.resetsAt - os.time() < 3 * 3600
   -- an alt in a guild answers guildmates' "help my wax" calls (helps count for its quests and the guild)
   C.HelpGuild = Cn.inClan == true
@@ -1869,7 +1869,7 @@ local function give0(s)
   local ok = LP:GetAttribute("SquishyEquipped") == nil
   -- the game refuses a second gift to the same player for a while: try the others meanwhile
   -- (best only: 20 s, so its stack count is read again before another one goes to it)
-  T.feed.wait[s.name] = os.clock() + (ok and (T.bestOnly and 20 or 8) or 30)
+  T.feed.wait[s.name] = os.clock() + (ok and (T.bestOnly and 35 or 8) or 30)
   if not ok then T.feed.globalWait = os.clock() + 12 end -- the game's gift cooldown: hold it a moment
   if ok then
     T.gifts = T.gifts + 1
@@ -1885,11 +1885,27 @@ local function give0(s)
 end
 -- (v96, Dec 24: askTick and the hand-change handler both gave the same butter in the same second -
 -- one give at a time)
+-- (v119, Dec 27: with several stacks full, alts walked to the same account at once and all but one were
+-- refused.) The one who writes its name first gives; the others hold theirs 12 s. SAB_TEAM_GIVECLAIM = false: off.
+function T.giveClaim(to)
+  if G.SAB_TEAM_GIVECLAIM == false or T.role == "main" then return true end
+  local f = "SAB/team_giveto_" .. tostring(to) .. ".txt"
+  local function other()
+    local ok, v = pcall(readfile, f)
+    local n, t = tostring(ok and v or ""):match("^(%S+) (%d+)")
+    return n ~= nil and n ~= T.me and math.abs(os.time() - tonumber(t)) < 12
+  end
+  if other() then return false end
+  pcall(writefile, f, ("%s %d"):format(T.me, os.time()))
+  task.wait(0.3)
+  return not other()
+end
 local function give(s)
   if T.giving and os.clock() - T.giving < 15 then return false end
   local h = LP:GetAttribute("SquishyEquipped")
   if h == nil or h == "" then return false end
   T.giving = os.clock()
+  if not T.giveClaim(s.name) then T.giving = nil T.feed.wait[s.name] = os.clock() + 12 return false end
   local ok, res = pcall(give0, s)
   T.giving = nil
   if not ok then if G.SAB and G.SAB.S then G.SAB.S.running = true end error(res, 0) end
@@ -2926,7 +2942,7 @@ local function econCompute()
       end
     end
   end
-  for id, x in pairs(surplus) do if x.v == "Huge" and T.PETKEEP[x.name] and G.SAB_TEAM_PETKEEP ~= false then surplus[id] = nil end end
+  for id, x in pairs(surplus) do if x.v == "Huge" and G.SAB_TEAM_PETKEEP ~= false then surplus[id] = nil end end
   for id, x in pairs(surplus) do
     e.sell[x.a.name] = e.sell[x.a.name] or {}
     table.insert(e.sell[x.a.name], id)
@@ -3616,8 +3632,10 @@ function T.housekeep()
     -- (never with the Derby waxes ticked: after a rejoin CHURN would wax them before the first altTick)
     local tg, off = SAB.CFG.Targets, {}
     for _, t in ipairs(T.dw.want and T.DW_TIERS or {}) do for k in pairs(t.keys) do if tg[k] then off[k] = true tg[k] = nil end end end
+    local noB = BEST and not tg[BEST] if noB then tg[BEST] = true end
     pcall(SAB.saveConfig, "acct_" .. LP.Name)
     for k in pairs(off) do tg[k] = true end
+    if noB then tg[BEST] = nil end
   end
   if T.role == "main" and os.clock() >= T.hk.cleanAt and type(listfiles) == "function" then
     T.hk.cleanAt = os.clock() + 3600
@@ -4590,7 +4608,7 @@ function T.arUnstick()
   if pn and isLimited(pn) then return false end
   local wanted = pn and ((SAB.IX.want and SAB.IX.want(key(pn))) or SAB.CFG.Targets[key(pn)])
   -- (v113: the share keeps the main's Auto Roll choices on with every station busy: one it has no station for is rolled past)
-  if wanted and T.dw.share and T.dw.on and key(pn) ~= BEST and select(2, T.freeStations()) <= 0 then wanted = false end
+  if wanted and T.dw.share and T.dw.on and key(pn) ~= BEST and not T.indexMisses(key(pn)) and select(2, T.freeStations()) <= 0 then wanted = false end
   local stale = pn and U.padSince and os.clock() - U.padSince >= (wanted and 60 or (T.dm.on or (T.dw.share and T.dw.on)) and 4 or 20)
   local stopped = not wanted and U.pausedSince and os.clock() - U.pausedSince >= 8
   if not (stale or stopped) or os.clock() < U.at then return false end
@@ -5115,6 +5133,7 @@ function T.guildBank()
     local k = card .. ":" .. lv
     if T.bankT.tried == k and os.clock() < (T.bankT.triedAt or 0) + 600 then return end
     T.bankT.tried, T.bankT.triedAt = k, os.clock()
+    task.wait(1) -- (v119: right after another guild call the game answers "One moment!")
     local okB, r = pcall(function() return R:InvokeServer("bankBuy", card) end)
     local good = okB and type(r) == "table" and r.ok
     note(("TEAM GUILD BANK: Guild %s %d for %d points - %s"):format(id, lv, cost, good and "bought" or ("no: " .. tostring(type(r) == "table" and (r.reason or r.text) or r))))
@@ -5125,6 +5144,7 @@ function T.guildBank()
   local amt = math.floor(math.min(T.clan.points, cost - bank))
   if amt < 1 or not richest or bank + sum < cost then return end
   T.bankDonating = true
+  task.wait(1)
   local okD, r = pcall(function() return R:InvokeServer("bankDonate", "custom", amt) end)
   if okD and type(r) == "table" and r.ok then
     T.bankT.donated = T.bankT.donated + amt
@@ -5477,7 +5497,7 @@ function T.wrapPick(rows)
     local k = key(n)
     local e = SI[n]
     local rar = type(e) == "table" and e.rarity or row.rarity
-    local wantIx = G.SAB and G.SAB.IX and G.SAB.IX.want and G.SAB.IX.want(n)
+    local wantIx = G.SAB and G.SAB.IX and G.SAB.IX.want and G.SAB.IX.want(k)
     local glz = row.glaze ~= nil and row.glaze ~= "" and row.glaze ~= false
     -- (v96: glazed butters can be wrapped since Dec 16 and pay no more than plain ones: never them, never a
     -- favourite, never the last / best one the game itself marks)
@@ -6672,7 +6692,7 @@ function T.goalKeep(n)
   local k = key(n)
   if k == BEST or T.TIER[k] or GOOD[k] then return true end
   local SAB = G.SAB
-  if SAB and SAB.IX and SAB.IX.want and SAB.IX.want(n) then return true end
+  if SAB and SAB.IX and SAB.IX.want and SAB.IX.want(k) then return true end
   local e = SI[FULLNAME[k] or n]
   if type(e) ~= "table" then return true end
   if KEEP_RAR[e.rarity] or e.rarity == BESTRAR then return true end

@@ -3791,10 +3791,137 @@ local function paceText(points, open)
   return ("%d to go, %d/day for %d day(s)"):format(need, math.ceil(need / quests), quests)
 end
 T.ui = {}
+-- (CHURN v45: its new window draws the Accounts page itself from the numbers of T.altView, and locks the settings
+-- named in T.managedUI. An older CHURN has neither and gets the cards of buildUI / T.missionUI below.)
+T.WORDS = {
+  { "^best only: (%w+) %(my stack is full.-%)", function(k) return "Stack full, working for the others" end },
+  { "^best only: (%w+) %(new account.-%)", function() return "New account, climbing with the best butter it can afford" end },
+  { "^best only: (%w+)", function(k) return "Collecting " .. T.niceName(k) end },
+  { "^sell %(pulls go on%)", "Pulling and selling" }, { "^keep%+wax %(quest%)", "Waxing for a quest" },
+  { "^feeding (.*)", "Bringing butters to %1" }, { "^guild quest: pulling the lever", "Pulling the lever for a guild quest" },
+  { "^farming here: rolling for (%w+) %((%d+) of my stations free%)", function(k, n) return "Rolling for " .. T.niceName(k) .. ", " .. n .. " stations free" end },
+  { "^rolling, all my stations are busy", "Rolling, every station is busy" }, { "^campfire", "At the campfire" },
+  { "^waxing the (%w+) here %(.-%)", function(k) return "Waxing " .. T.niceName(k) end }, { "^waxing a (%w+) here %(.-%)", function(k) return "Waxing " .. T.niceName(k) end },
+  { "^saving for the (%w+)", function(k) return "Saving cash for " .. T.niceName(k) end }, { "^holding an? (%w+) for the next free station %(.-%)", function(k) return "Holding " .. T.niceName(k) .. " for the next free station" end },
+  { "^getting ready to be closed: (.*)", "Getting ready to be closed: %1" }, { "^stopped %(STOP.*", "Stopped, tap Start to go on" },
+  { "^ALL IN for the Derby until (%S+): (%d+) stations.*", "All in for the Derby until %1, %2 stations wax for points" },
+}
+function T.niceName(k) -- "firenoodles" / "FireNoodlesButter" -> "Fire Noodles"
+  local n = tostring(FULLNAME[key(k)] or k):gsub("Butter$", "")
+  return (n:gsub("(%l)(%u)", "%1 %2"))
+end
+function T.modeWords(m) -- what this account is doing, in plain words
+  local out = {}
+  for part in (tostring(m or "starting") .. " | "):gmatch("(.-) | ") do
+    local a, b = part:match("^Derby waxes (%d+)/(%d+)")
+    if a then part = ("%s of %s Derby stations waxing"):format(a, b)
+    else
+      part = part:gsub(", no campfire", ""):gsub(", campfire waits", ", the campfire waits"):gsub(", campfire on", "")
+      for _, w in ipairs(T.WORDS) do if part:find(w[1]) then part = part:gsub(w[1], w[2], 1) break end end
+    end
+    out[#out + 1] = (part:gsub(" %- ", ", "))
+  end
+  return (table.concat(out, ". "):gsub("^%l", string.upper))
+end
+function T.logWords(line) -- "15:12:46 TEAM GIVE: ..." -> "15:12:46", "..."
+  local at, s = tostring(line):match("^(%d%d:%d%d:%d%d) (.*)$")
+  s = (s or tostring(line)):gsub("^TEAM v(%d+): (.-) as (%a+)", "Team module %1 started"):gsub("^TEAM[%u ]*: ", ""):gsub("(%l)Butter%f[%A]", "%1"):gsub(" %- ", ", ")
+  return at or "", (s:gsub("^%l", string.upper))
+end
+function T.longSpan(s) -- 8820 -> "2 h 27 min"
+  s = math.max(0, math.floor(s))
+  if s >= 86400 then return ("%d d %d h"):format(math.floor(s / 86400), math.floor(s % 86400 / 3600)) end
+  if s >= 3600 then return ("%d h %d min"):format(math.floor(s / 3600), math.floor(s % 3600 / 60)) end
+  return ("%d min"):format(math.ceil(s / 60))
+end
+function T.altView(U)
+  local V, now, C = T.teamView(), workspace:GetServerTimeNow(), T.clan
+  local num = function(v) return (T.fmtNum(v):gsub("(%d)(%u%l+)$", "%1 %2")) end
+  local why = {}
+  for _, p in ipairs(V.probs) do why[p[1]] = why[p[1]] and (why[p[1]] .. "; " .. p[2]) or p[2] end
+  local v, tot, d = { rows = {}, next = {}, me = {}, log = {} }, 0, 0
+  for i = 1, math.min(8, #V.rows) do
+    local r = V.rows[i]
+    local s, L = r.s, {}
+    if s.role == "main" or r.name == MAIN then L[1] = "Main" end
+    if r.name == T.me then L[#L + 1] = #L > 0 and "this window" or "This window" end
+    local x, bag = (tonumber(s.cashx) or 0) - now, tonumber(s.bag) or 0
+    if x > 0 then L[#L + 1] = "2x cash " .. T.longSpan(x) elseif bag > 0 then L[#L + 1] = bag .. (bag == 1 and " boost" or " boosts") end
+    if (tonumber(s.gold) or 0) > 0 then L[#L + 1] = s.gold .. " golden pulls" end
+    local st, p = tonumber(s.stations) or 24, why[r.name]
+    local short = p and p:gsub("^in the server, but its farm.*", "Not answering"):gsub("^not connected %((.-)%)", "Not connected, %1"):gsub(" although.*", ""):gsub("(%d)h(%d%d) ago", "%1 h %2 min ago"):gsub("(%d)m ago", "%1 min ago"):gsub("^%l", string.upper)
+    local gone, silent = r.st == "gone", r.st == "silent"
+    if not gone then tot, d = tot + (tonumber(s.inc) or 0), d + (tonumber(s.dpts) or 0) end
+    v.rows[i] = { name = r.name, sub = short or table.concat(L, ", "), why = p and (r.name .. ": " .. p), state = gone and "gone" or ((r.st ~= "ok" or p) and "warn" or "ok"),
+      best = not gone and tonumber(s.fill) or nil, cap = tonumber(s.fcap) or 150, inc = gone and "-" or num(s.inc),
+      stations = gone and "-" or ("%d / %d"):format(math.max(0, st - (tonumber(s.free) or 0)), st), dph = (gone or silent or not tonumber(s.dph)) and "-" or num(s.dph) }
+  end
+  v.connected, v.together, v.derby = ("%d of %d"):format(V.ok, V.n), num(tot), num(d)
+  -- closing the laptop
+  local on, n, wait = T.offlineOn(), 0, {}
+  if on then n, wait = T.offCount() end
+  v.off = { title = not on and "Get ready" or (#wait == 0 and "Ready, close it now" or ("Getting ready, %d of %d"):format(n, n + #wait)), ready = on and #wait == 0,
+    sub = (not on and "Every account finishes what it is doing and saves first.") or (#wait == 0 and "Tap again to farm on.") or ("Waiting for " .. wait[1] .. (#wait > 1 and (" and %d more"):format(#wait - 1) or "")),
+    act = function() T.goOffline(not T.offlineOn()) pcall(T.paint) end }
+  -- what is coming
+  local E = T.events(now)
+  for i = 1, math.min(3, #E) do
+    local x = E[i].text:gsub("^campfire %+ (.-) %((.-)%)$", "Campfire, with %1 weather (%2)"):gsub("^%l", string.upper)
+    v.next[i] = { "In " .. T.longSpan(E[i].t - now), x }
+  end
+  if #v.next == 0 then v.next[1] = { "Later", "Nothing known yet." } end
+  -- this account
+  local me = v.me
+  local function add(a, b) me[#me + 1] = { a, b } end
+  v.who = T.me .. (T.role == "main" and ", main" or ", alt")
+  add("Doing", T.modeWords(T.mode))
+  local day = tostring(T.rates and T.rates.text or "")
+  local hrs, list = day:match("^(%d+)h: (.*)$")
+  add(hrs and ("Last " .. hrs .. " h") or "Last day", hrs and (list:gsub("income x([%d%.]+)", "Income up %1 times"):gsub("%+(%d+) best %(%+(%d+) glazed%)", "%1 more best butters (%2 glazed)")
+    :gsub("guild XP (%d+)/h", "%1 guild XP an hour"):gsub("^%l", string.upper)) or "Being recorded, the first numbers come within the hour")
+  local roll = math.floor((tonumber(LP:GetAttribute("PetRollSpeed")) or 0) * 100 + 0.5)
+  add("Derby", ("%s points this week, %d lever pulls, rolls %d%% faster"):format(tostring(C.derbyMine or "No"), T.dp.pulls, roll))
+  add("Guild", C.inClan and ("%s. Quests %d of %d. %d Guild Points"):format((C.name:gsub(" lv(%d+)", ", level %1")), C.done, C.n, C.points) or "Not in one yet")
+  if T.ask.made + T.ask.answered > 0 then add("Butter asks", ("%d made, %d answered"):format(T.ask.made, T.ask.answered)) end
+  add("Gifts", ("%d given, %d Limiteds to the main"):format(T.gifts, T.toMain or 0))
+  add("Upgrades", T.up.max and "All bought" or (T.up.bought .. " bought" .. ((T.up.msg or "") ~= "" and (". " .. tostring(T.up.msg)) or "")))
+  if T.pass.live then add("Event pass", ("Rank %s, %s points"):format(tostring(T.pass.rank or "?"), tostring(T.pass.points or "?"))) end
+  if T.campFirst or T.glazeHere then
+    add("Also", (T.campFirst and "At the campfire event" or "") .. (T.campFirst and T.glazeHere and ". " or "") .. (T.glazeHere and "Glazing extra butters here" or ""))
+  end
+  if T.role == "main" then
+    v.feed = { on = T.feed.on == true, sub = ("Passes %s to accounts that are short of it."):format(BESTNAME and T.niceName(BESTNAME) or "the best butter"),
+      act = function() T.feed.on = not T.feed.on note("TEAM: best-butter feeder " .. (T.feed.on and "on" or "off")) pcall(T.paint) end }
+  end
+  for i = #T.log, math.max(1, #T.log - 7), -1 do v.log[#v.log + 1] = { T.logWords(T.log[i]) } end
+  return v
+end
+-- The settings this module sets by itself, with the reason the window shows. CHURN calls it when the module
+-- starts, stops or is replaced (all locks are open then).
+function T.managedUI(U)
+  if type(U) ~= "table" or type(U.managed) ~= "function" then return false end
+  local L, alt = {}, T.role == "alt"
+  if not T.homeIsIslands() then L.rejT = "Kept off, it would land in a public server." end
+  if G.SAB_TEAM_ALTFPS ~= false then L.pfFps = ("The team keeps this at %d."):format(T.FPS) end
+  L.pfMem = ("The team keeps this at %d."):format(T.MEMLIMIT)
+  if G.SAB_TEAM_GHOST ~= false then L.ghostT = "The team keeps you hidden." end
+  if G.SAB_TEAM_CALLS ~= false then L.helpGT = "The team answers every call." end
+  if G.SAB_TEAM_SHOWER ~= false then L.shT = "The team always catches it." end
+  L.campT = "The team decides who sits there, and when."
+  L.ixT = "The team switches this as it is needed."
+  if alt then
+    L.bestT = "The team picks the butters on this account."
+    if G.SAB_TEAM_HIDEHUD ~= false then L.pfHud = "The team keeps them hidden on this account." end
+    if LP:GetAttribute("AutoRoll") ~= true then L.arT = "No Auto Roll pass here, the team pulls the lever." end
+  end
+  for n, why in pairs(L) do U.managed(n, why) end
+  return true
+end
 local function buildUI()
   local SAB = G.SAB
   local U = SAB and SAB.U
   if not (U and U.alt and U.mk and U.card) then return false end
+  if U.altPaint then T.ui.built, U.altShown = true, function() pcall(T.paint) end return true end
   if T.ui.built and T.ui.root and T.ui.root.Parent then return true end
   if U.altNote then U.altNote.Text = "" U.altNote.Parent.Parent.Visible = false end
   -- a reload of this module leaves the old cards behind: clear them first
@@ -3852,6 +3979,8 @@ T.fmtNum = fmtNum
 function T.paint()
   if not buildUI() then return end
   local SAB = G.SAB
+  if SAB.S and SAB.S.hidden then return end -- (nobody sees it)
+  if SAB.U.altPaint then if SAB.U.alt.Visible then SAB.U.altPaint(T.altView(SAB.U)) end return end
   local U, C = SAB.U, SAB.U.C
   local P = T.pass
   U.put(T.ui.mode, "doing: " .. tostring(T.mode or "starting"))

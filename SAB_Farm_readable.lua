@@ -4816,7 +4816,9 @@ local RC = { -- a colour per rarity (small squares only, never whole names)
     Common = C.none, Rare = rgb(106, 169, 255), Epic = rgb(185, 137, 255), Legendary = rgb(255, 201, 74),
     Mythic = rgb(255, 111, 165), Celestial = rgb(147, 169, 255), Divine = rgb(255, 155, 87), Dream = rgb(232, 213, 142),
     Limited = rgb(255, 107, 114), Exotic = rgb(95, 224, 203), Cosmic = rgb(160, 143, 255), ["Sugar Rush"] = rgb(255, 118, 216),
-    Picnic = rgb(255, 108, 96), Dotonbori = rgb(80, 226, 255),
+    Picnic = rgb(255, 108, 96), Dotonbori = rgb(80, 226, 255), ["Night Market"] = rgb(80, 226, 255),
+    Bakery = rgb(240, 178, 122), ["Bake Shop"] = rgb(240, 178, 122), Carnival = rgb(255, 128, 72), ["Cat Cafe"] = rgb(214, 168, 255), ["Cat Café"] = rgb(214, 168, 255),
+    Sleepover = rgb(122, 162, 255), ["Snack Run"] = rgb(255, 92, 72),
 }
 local FT = { x = Enum.Font.GothamBold, b = Enum.Font.GothamBold, m = Enum.Font.GothamMedium, r = Enum.Font.Gotham, mono = Enum.Font.Code }
 local U = { shown = setmetatable({}, { __mode = "k" }), was = setmetatable({}, { __mode = "k" }), sw = setmetatable({}, { __mode = "k" }),
@@ -6342,10 +6344,10 @@ function U.crateRows()
         if CR.seen[c.k] then e.rar = c.rar or e.rar end
         e.i = #out
     end
-    table.sort(out, function(a, b) -- by the game's order of rarities; an unknown one is new, so above them
+    table.sort(out, function(a, b) -- by price; those without one by the game's order of rarities (an unknown one is new, so above them)
+        if (a.price or 0) ~= (b.price or 0) then return (a.price or 0) > (b.price or 0) end
         local x, y = rank[a.rar or ""] or 1000, rank[b.rar or ""] or 1000
         if x ~= y then return x > y end
-        if (a.price or 0) ~= (b.price or 0) then return (a.price or 0) > (b.price or 0) end
         return a.i > b.i
     end)
     return out
@@ -6550,7 +6552,7 @@ function PX.live() -- once a second while the page is open: wish timers and stat
     end
     U.put(H.fuse, ("%d copies fuse into a Big, %d Bigs into a Huge.%s"):format(FU.needFor(""), FU.needFor("Big"), FU.fuseMsg ~= "" and (" " .. U.tidy(FU.fuseMsg) .. ".") or ""))
 end
-function U.stop(s) return (s:gsub("[%.%s]*$", ".")) end -- ends with one full stop
+function U.stop(s) return (s:gsub("[%.%s]+$", "")) .. "." end -- ends with one full stop
 function PX.build()
     if not rawget(U, "petList") then PX.built = false return end
     local I, H, was = PX.info(), U.lit.pet or {}, U.scope
@@ -6789,6 +6791,8 @@ function IX.admPaint()
         elseif sa then
             sub = "The last one was " .. os.date("%a %d %b, %H:%M", math.floor(sa)) .. ", your time"
         end
+        local na = tonumber(st.NextStartsAt)
+        if na and na > t and big == "Nothing planned" then big, sub = os.date("%A %H:%M", math.floor(na)), "In " .. U.dur(na - t) .. ", your time." end
         if type(st.Kind) == "string" and st.Kind ~= "" then sub = U.stop(sub) .. " " .. U.tidy(st.Kind) end
     end
     U.put(U.admBig, big)
@@ -7204,6 +7208,8 @@ function U.homeStations(H, t)
             if ok and r then derby = derby + 1 end
         end
     end
+    -- (the list above only holds the waxes the glaze team waits for: the short Derby ones are counted by the team module)
+    if t and type(t.dw) == "table" then derby = math.max(derby, tonumber(t.dw.live) or 0) end
     best = math.min(best, busy)
     derby = math.min(derby, busy - best)
     if t then U.meter(H, U.L, best, derby, busy - best - derby, free)

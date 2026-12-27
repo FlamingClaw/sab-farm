@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 116 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 117 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1109,9 +1109,31 @@ function T.derbyWaxRoom(live, real)
   return live < D.n and real > 0
 end
 -- called at the end of altTick (the main: after mainTick), after the targets are set (they are made anew every tick)
+-- (v117, seen Dec 26 20:07) With the wax-speed pets the best butters finish faster than they are found: 7 of the main's
+-- 14 stations for them stood empty, 2-5 on each alt. So the Legendaries borrow what is idle there, all but T.FLEXKEEP
+-- (they are done in minutes; a best one found always has a station waiting, the main keeps glazing). And while finds are
+-- short the luck pets come before the Snail (T.findsShort). Off: SAB_TEAM_FLEX = false.
+T.FLEXKEEP = { main = 3, alt = 2 }
+T.fx = { idle = 0, extra = 0, short = false, at = -1e9 }
+function T.flexExtra(base)
+  local F, st = T.fx, tonumber(LP:GetAttribute("WaxStations")) or 0
+  local real = select(2, T.freeStations()) or 0
+  local others = math.max(0, st - real - T.derbyWaxLive())
+  F.idle = math.max(0, st - base - others)
+  -- (the pets: at the earliest 15 min after the last change, a team change costs ~15 s)
+  local short = F.short
+  if F.idle >= 3 then short = true elseif F.idle <= 0 then short = false end
+  if short ~= F.short and os.clock() - F.at >= 900 then F.short, F.at = short, os.clock() end
+  if G.SAB_TEAM_FLEX == false or T.paused or st < 12 then F.extra = 0 return 0 end
+  F.extra = math.max(0, F.idle - T.FLEXKEEP[T.role == "main" and "main" or "alt"])
+  if T.role == "main" then F.extra = math.min(F.extra, math.max(0, st - T.DS_MAINGLAZE - base)) end
+  return F.extra
+end
+function T.findsShort() return G.SAB_TEAM_FLEX ~= false and T.dw.share == true and T.dw.on == true and T.fx.short == true end
 function T.derbyWax(C, held)
   local D = T.dw
   local max = T.derbyMax()
+  if D.base then D.n, D.base = D.base, nil end -- (the plan compares with its own number, not with the borrowed ones)
   T.derbyWaxLive()
   T.derbyWaxCount()
   if os.clock() - D.at >= 30 or not T.derbyWaxCan(D.share) or tonumber(G.SAB_TEAM_DERBYWAX) or G.SAB_TEAM_DERBYWAX == false then
@@ -1138,6 +1160,11 @@ function T.derbyWax(C, held)
       end
       D.n = (T.role == "main" and not max and not share) and 0 or n -- (the main sets none aside, but all in)
     end
+  end
+  if D.share and D.on and not max and D.n > 0 then
+    local ok, x = pcall(T.flexExtra, D.n)
+    D.base = D.n
+    if ok then D.n = D.n + x elseif D.err ~= tostring(x) then D.err = tostring(x) note("TEAM DERBY flex error: " .. D.err) end
   end
   local eff, real = freeStations()
   local live = T.derbyWaxLive()
@@ -2600,6 +2627,9 @@ local function mainRoomOf(d)
     else small[p.name] = (small[p.name] or 0) + 1 end
   end
   local free = 0
+  -- (v117: copies of a goal pet on their way to being fused take none of the room: each one that came in had sent an
+  -- Exotic Huge out, one more trade every time)
+  for n in pairs(T.PETGOALS) do if not T.MAINALL[n] and not T.MAIN_EXTRA[n] then free = free + (small[n] or 0) end end
   for n, x in pairs(T.MAIN_EXTRA) do
     x = tonumber(x) or 0
     local base = math.max(0, (tonumber(T.MAINSTOCK[n]) or x) - x)
@@ -4242,7 +4272,7 @@ function T.derbyHooks()
         local cap, soc = T.capOf(FU, list)
         local v = oS(role, list, ...) + T.shortBonus(cap, soc)
         if T.snailOn() then v = v + T.snailBonus(cap, soc) end
-        if G.SAB_TEAM_MAINLUCK ~= true then
+        if G.SAB_TEAM_MAINLUCK ~= true and not T.findsShort() then
           local L = cap("luck") + (soc.socialLuck or 0)
           v = v - 0.7 * math.log(1 + L) + 0.25 * math.log(7 + L)
         end
@@ -4317,6 +4347,7 @@ function T.shareTick()
   table.sort(sig)
   sig = table.concat(sig, " ")
   if T.role == "alt" and not T.SOCIAL[T.me] and T.socialWant() then sig = sig .. " (I share the " .. T.socialWant() .. ")" end
+  if T.findsShort() then sig = sig .. " (best butters short: luck first)" end
   Q.now = cur
   if sig == Q.sig then return false end
   Q.sig = sig
@@ -4407,6 +4438,7 @@ function T.longWaxes()
 end
 function T.snailOn() -- (on from 3 long waxes, off at 1: no flipping while the count moves around 3)
   if G.SAB_TEAM_SNAIL == false or T.dw.share ~= true or T.dw.on ~= true then T.lm.on = false return false end
+  if T.findsShort() then return false end -- (v117: too few best butters found for the stations: the Eagle instead)
   local n = T.longWaxes()
   if n >= T.LONGMIN then T.lm.on = true elseif n <= 1 then T.lm.on = false end
   return T.lm.on == true

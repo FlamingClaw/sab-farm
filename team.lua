@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 120 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 121 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -3961,7 +3961,7 @@ end
 function T.managedUI(U)
   if type(U) ~= "table" or type(U.managed) ~= "function" then return false end
   local L, alt, stop = {}, T.role == "alt", T.userStop()
-  if not T.homeIsIslands() then L.rejT = "Kept off, it would land in a public server." end
+  if not T.homeIsIslands() then L.rejT = T.reopenOn() and "The team closes a cut off window, Real reopens it." or "Kept off, it would land in a public server." end
   if G.SAB_TEAM_ALTFPS ~= false and not stop then L.pfFps = ("The team keeps this at %d."):format(T.FPS) end
   L.pfMem = ("Kept at %d: helping pauses at 90%% of it."):format(T.MEMLIMIT)
   if G.SAB_TEAM_GHOST ~= false and not stop then L.ghostT = "The team keeps you hidden." end
@@ -7107,6 +7107,217 @@ end
 -- Off: SAB_TEAM_HEALTH = false (checks), SAB_TEAM_MISSION = false (the old two cards), SAB_TEAM_BEAT = false (file).
 T.ACCOUNTS = type(G.SAB_TEAM_ACCOUNTS) == "table" and G.SAB_TEAM_ACCOUNTS
   or { "o_oFlame3", "FlamedYou2", "Lightning_God121", "trashgame6o9", "PINKYSAYSG", "Trashgame6o9o" }
+---------------------------------------------------------------- closing itself, so that Real opens it again
+-- (v121, the user Dec 28 17:23: "real will put it in private server when it relaunches the instance ... js need u to
+-- figure out a way to close the clients so it can auto relaunch".) Real reopens a client that went away, but a client
+-- that lost its server stays open on the "Disconnected" box, and the main's memory grows (14 GB after 12 h). So:
+--  * cut off (the box, or a server silent for 3 min) for a minute and the internet works: the window closes itself;
+--  * memory over the limit: the same, but only with nothing in the hands, no trade, no show, one account at a time,
+--    and only while every account that closed itself before also came back (else Real's key or option is off).
+-- At most 3 times an hour. Never after STOP or "Get ready", never when the account was opened somewhere else, never
+-- after a kick that speaks of a ban or cheating. Alone among strangers after a reopening: the farm stops there.
+-- It does nothing until it is armed: SAB/team_reopen.txt "on=1 gb=8" (T.setReopen). Off: SAB_TEAM_REOPEN = false.
+T.rc = { on = false, gb = 8, per = 3, cfgAt = -1e9, msg = "" }
+T.REOPENFILE = "SAB/team_reopen.txt"
+function T.setReopen(on, gb)
+  pcall(writefile, T.REOPENFILE, ("on=%d gb=%g"):format(on and 1 or 0, tonumber(gb) or T.rc.gb))
+  T.rc.cfgAt = -1e9
+  return T.reopenOn()
+end
+function T.reopenOn()
+  local R = T.rc
+  if G.SAB_TEAM_REOPEN == false or T.homeIsIslands() then return false end
+  if os.clock() - R.cfgAt >= 30 then
+    R.cfgAt = os.clock()
+    local ok, b = pcall(readfile, T.REOPENFILE)
+    b = tostring(ok and b or "")
+    R.on = b:match("on=(%d)") == "1"
+    R.gb = math.max(4, tonumber(b:match("gb=([%d%.]+)")) or 8)
+  end
+  return R.on
+end
+local function rcFile(n) return "SAB/team_reopened_" .. n .. ".txt" end
+function T.reopenRead(n)
+  local ok, b = pcall(readfile, rcFile(n))
+  b = tostring(ok and b or "")
+  local r = { closed = tonumber(b:match("closed=(%d+)")), back = tonumber(b:match("back=(%d+)")), why = b:match("why=([^\n]*)") or "", hist = {} }
+  for t in (b:match("hist=([%d,]*)") or ""):gmatch("%d+") do r.hist[#r.hist + 1] = tonumber(t) end
+  return r
+end
+local function rcWrite(r)
+  while #r.hist > 12 do table.remove(r.hist, 1) end
+  return (pcall(writefile, rcFile(T.me), ("closed=%s\nback=%s\nwhy=%s\nhist=%s\n"):format(tostring(r.closed or ""), tostring(r.back or ""), r.why or "", table.concat(r.hist, ","))))
+end
+-- loaded again after closing itself: said once, and written down as the proof that reopening works
+function T.reopenBack()
+  local r = T.reopenRead(T.me)
+  if not r.closed or r.back then return false end
+  r.back = os.time()
+  rcWrite(r)
+  if r.back - r.closed < 1800 then T.rc.backAt = os.clock() end
+  note(("TEAM REOPEN: back after %d s (%s)"):format(r.back - r.closed, r.why))
+  return true
+end
+-- the text of Roblox's own box, or nil
+function T.cutText()
+  local txt
+  pcall(function()
+    local ov = game:GetService("CoreGui"):FindFirstChild("RobloxPromptGui")
+    ov = ov and ov:FindFirstChild("promptOverlay")
+    for _, c in ipairs(ov and ov:GetChildren() or {}) do
+      if tostring(c.Name):lower():find("errorprompt", 1, true) and c.Visible ~= false then
+        local L = {}
+        for _, d in ipairs(c:GetDescendants()) do
+          if d:IsA("TextLabel") and tostring(d.Text) ~= "" then L[#L + 1] = tostring(d.Text) end
+        end
+        txt = table.concat(L, " | ")
+      end
+    end
+  end)
+  return txt
+end
+-- "cut" = close and come back, "stay" = leave it alone, nil = nothing is wrong
+function T.cutKind(txt, miss)
+  if txt then
+    local low, code = txt:lower(), tonumber(txt:match("[Ee]rror [Cc]ode:%s*(%d+)"))
+    if code == 264 or code == 273 or low:find("another device", 1, true) or low:find("different device", 1, true) then return "stay", "opened somewhere else" end
+    for _, w in ipairs({ "banned", "ban ", "exploit", "cheat", "suspicious", "moderat", "terminated" }) do
+      if (low .. " "):find(w, 1, true) then return "stay", "kicked: " .. txt:sub(1, 120) end
+    end
+    if code and code >= 256 and code < 300 then return "cut", "disconnected (" .. code .. ")" end
+    if low:find("disconnect", 1, true) or low:find("lost connection", 1, true) then return "cut", "disconnected" end
+    if code then return nil end -- (a failed teleport and the like: the game goes on behind the box)
+  end
+  if (tonumber(miss) or 0) >= 3 then return "cut", "the server stopped answering" end
+  return nil
+end
+function T.reopenCount(r, now)
+  local n = 0
+  for _, t in ipairs(r.hist) do if now - t < 3600 then n = n + 1 end end
+  return n
+end
+-- the others: is somebody closed right now, and did everybody who closed itself come back?
+function T.reopenProven(now)
+  local seen = false
+  for _, n in ipairs(T.ACCOUNTS) do
+    local r = T.reopenRead(n)
+    if r.closed and r.back and r.back - r.closed < 600 then seen = true end
+    if r.closed and r.back and r.back - r.closed >= 600 then return false, n .. " did not come back by itself last time" end
+    if r.closed and not r.back then return false, now - r.closed < 300 and (n .. " is reopening") or (n .. " did not come back") end
+  end
+  return seen, seen and "" or "not tried yet"
+end
+function T.reopenShow(now) -- a show running, or 15 min before one
+  local ok, busy = pcall(function()
+    local a = RS:FindFirstChild("AdminAbuseClient")
+    local n = tonumber(a and a:GetAttribute("NextStartsAt")) or 0
+    return T.dm.on or (n > now and n - now < 900) or (T.showAt and now >= T.showAt and now - T.showAt < 3600)
+  end)
+  return ok and busy and true or false
+end
+function T.netOk() -- asked in its own thread, at most 10 s
+  local got, ok = false, false
+  task.spawn(function()
+    ok = pcall(function() return game:HttpGet("https://raw.githubusercontent.com/FlamingClaw/sab-farm/dev/altboot.lua?t=" .. os.time()) end)
+    got = true
+  end)
+  local t0 = os.clock()
+  while not got and os.clock() - t0 < 10 do task.wait(0.5) end
+  return got and ok
+end
+function T.closeMe(why)
+  local r, now = T.reopenRead(T.me), os.time()
+  r.closed, r.back, r.why = now, nil, why
+  r.hist[#r.hist + 1] = now
+  if not rcWrite(r) then return false end -- (without the note there is no limit: rather stay)
+  note("TEAM REOPEN: closing this window, Real opens it again (" .. why .. ")")
+  local SAB = G.SAB
+  if SAB and SAB.saveConfig then pcall(SAB.saveConfig, "acct_" .. T.me) end
+  task.wait(1)
+  pcall(function() game:Shutdown() end)
+  task.wait(15)
+  -- (still here: the executor does not let it)
+  r.closed, r.back = nil, nil
+  rcWrite(r)
+  T.rc.stuck = os.clock()
+  T.rc.msg = "this window could not be closed by the script"
+  note("TEAM REOPEN: " .. T.rc.msg)
+  return false
+end
+function T.reopenStep()
+  local R, SAB, now = T.rc, G.SAB, os.time()
+  if not T.reopenOn() or (R.stuck and os.clock() - R.stuck < 1800) then R.cutAt = nil return false end
+  if T.offlineOn() or T.userStop() then R.cutAt, R.msg = nil, "" return false end
+  local kind, why = T.cutKind(T.cutText(), T.fz.miss)
+  if kind == "stay" then
+    if R.msg ~= why then R.msg = why note("TEAM REOPEN: left alone, " .. why) end
+    R.cutAt = nil
+    return false
+  end
+  local mine = T.reopenRead(T.me)
+  if kind == "cut" then
+    R.cutAt = R.cutAt or os.clock()
+    -- the main first, the others 20 s apart: six clients starting at once is a lot for one laptop
+    local slot = 0
+    for i, n in ipairs(T.ACCOUNTS) do if n == T.me then slot = i - 1 end end
+    if os.clock() - R.cutAt < 60 + slot * 20 then R.msg = why .. ", closing soon" return false end
+    if T.reopenCount(mine, now) >= R.per then
+      if R.msg ~= "limit" then R.msg = "limit" note("TEAM REOPEN: " .. why .. ", but it already closed " .. R.per .. " times in an hour - waiting") end
+      return false
+    end
+    if not T.netOk() then R.msg = why .. ", waiting for the internet" return false end
+    if T.cutKind(T.cutText(), T.fz.miss) ~= "cut" then R.cutAt = nil return false end
+    return T.closeMe(why)
+  end
+  R.cutAt, R.msg = nil, ""
+  local gb = (tonumber(SAB and SAB.PF and SAB.PF.memReal) or 0) / 1024
+  if gb < R.gb or os.clock() - T.loadedAt < 1800 then return false end
+  local proven, what = T.reopenProven(now)
+  if not proven then R.msg = ("%.1f GB, not closing: %s"):format(gb, what) return false end
+  if T.reopenCount(mine, now) >= 1 or T.reopenShow(now) or T.campFirst or T.offBlock() or not (SAB.S and SAB.S.running) then return false end
+  if not T.netOk() then return false end
+  SAB.S.running = false -- (nothing new is picked up while it closes)
+  task.wait(4)
+  if T.offBlock() or T.offlineOn() then SAB.S.running = true return false end
+  local gone = T.closeMe(("%.1f GB of memory"):format(gb))
+  SAB.S.running = true
+  return gone
+end
+-- opened again, but among strangers and without any of the other accounts for 3 min: not the private server
+function T.reopenWrong()
+  local R, SAB = T.rc, G.SAB
+  if not (R.on and R.backAt and SAB and SAB.S and SAB.CFG) then return false end
+  local ours = false
+  for _, n in ipairs(T.ACCOUNTS) do if n ~= T.me and Players:FindFirstChild(n) then ours = true end end
+  local wrong = not ours and T.serverKind() == "public"
+  if R.halted then
+    if not wrong then
+      R.halted, R.msg = nil, ""
+      SAB.CFG.AutoStart, SAB.S.running = true, true
+      note("TEAM REOPEN: with the others again - farming on")
+    end
+    return false
+  end
+  if not wrong then R.wrongAt = nil return false end
+  R.wrongAt = R.wrongAt or os.clock()
+  if os.clock() - R.wrongAt < 180 or T.userStop() then return false end
+  R.halted, R.msg = true, "reopened in a public server: the farm is stopped here"
+  SAB.CFG.AutoStart, SAB.S.running = false, false
+  note("TEAM REOPEN: " .. R.msg)
+  return true
+end
+function T.reopenLoop()
+  pcall(T.reopenBack)
+  while T.alive and G.SAB_TEAM == T do
+    task.wait(5)
+    if T.alive and G.SAB_TEAM == T then
+      local ok, err = pcall(T.reopenStep)
+      if not ok and T.rc.err ~= tostring(err) then T.rc.err = tostring(err) note("TEAM REOPEN error: " .. T.rc.err) end
+      pcall(T.reopenWrong)
+    end
+  end
+end
+
 T.hl = { since = {}, own = {} }
 function T.missionOn() return G.SAB_TEAM_MISSION ~= false and G.SAB_TEAM_HEALTH ~= false end
 function T.healthCheck()
@@ -7233,7 +7444,7 @@ function T.events(now)
       local ix = G.SAB.IX
       ix.aac = ix.aac or require(RS:FindFirstChild("AdminAbuseClient"))
       local st = ix.aac:GetState()
-      add(st.NextStartsAt, "admin show + game update: the servers restart, rejoin by hand")
+      add(st.NextStartsAt, T.reopenOn() and "admin show + game update: the servers restart, the accounts reopen by themselves" or "admin show + game update: the servers restart, rejoin by hand")
     end)
     pcall(function() E.wx = require(RS.Modules.WeatherConfig) end)
     add(T.clan and T.clan.derbyEnds, "Derby week ends")
@@ -7556,6 +7767,7 @@ task.spawn(function()
   task.spawn(T.goalLoop)
   task.spawn(T.holdPullLoop)
   task.spawn(T.beatLoop)
+  task.spawn(T.reopenLoop)
   while T.alive and G.SAB_TEAM == T do
     local SAB = G.SAB
     if SAB and SAB.S and SAB.S.alive and T.role == "alt" and isLimited(LP:GetAttribute("SquishyEquipped")) then

@@ -14,6 +14,57 @@ local BRANCH = "dev"
 local G = getgenv()
 if type(G.SAB_BOOTING) == "number" and os.clock() - G.SAB_BOOTING < 240 then print("SAB altboot: already starting here") return end
 G.SAB_BOOTING = os.clock()
+-- (Dec 29 01:07: a reopened account was sent away at once, "Server is full - Please rejoin": its old self still counted
+-- in the server of six places. The farm never came up there, so nobody asked for another try.) Until team.lua runs, this
+-- watches for Roblox's "Disconnected" box and has "CHURN closer" end the window; Real opens it again. Only when the
+-- reopening is armed, at most 6 times an hour, never after a ban or when the account was opened somewhere else.
+task.spawn(function()
+  local function boxText()
+    local txt
+    pcall(function()
+      local ov = game:GetService("CoreGui"):FindFirstChild("RobloxPromptGui")
+      ov = ov and ov:FindFirstChild("promptOverlay")
+      for _, c in ipairs(ov and ov:GetChildren() or {}) do
+        if tostring(c.Name):lower():find("errorprompt", 1, true) and c.Visible ~= false then
+          local L = {}
+          for _, d in ipairs(c:GetDescendants()) do if d:IsA("TextLabel") and tostring(d.Text) ~= "" then L[#L + 1] = tostring(d.Text) end end
+          txt = table.concat(L, " | ")
+        end
+      end
+    end)
+    return txt
+  end
+  local function read(f) local ok, b = pcall(readfile, f) return tostring(ok and b or "") end
+  local since, t0 = nil, os.clock()
+  while os.clock() - t0 < 900 and not (type(G.SAB_TEAM) == "table" and G.SAB_TEAM.reopenLoop) do
+    task.wait(3)
+    local txt = boxText()
+    local low = (txt or ""):lower() .. " "
+    local code = tonumber(low:match("error code:%s*(%d+)"))
+    local bad = code == 264 or code == 273
+    for _, w in ipairs({ "different device", "another device", "banned", "ban ", "exploit", "cheat", "suspicious", "terminated" }) do if low:find(w, 1, true) then bad = true end end
+    local full = low:find("server is full", 1, true) ~= nil
+    if not txt or bad or not (full or (code and code >= 256 and code < 300)) then since = nil
+    else
+      since = since or os.clock()
+      local pid = getpid and tonumber(getpid())
+      local ht = tonumber(read("SAB/closer/helper.txt"):match("t=(%d+)"))
+      if os.clock() - since >= (full and 12 or 45) and pid and ht and math.abs(os.time() - ht) < 30 and read("SAB/team_reopen.txt"):find("on=1", 1, true) then
+        local me = game:GetService("Players").LocalPlayer
+        local lf = "SAB/closer/early_" .. tostring(me and me.Name or "unknown") .. ".txt"
+        local keep, n = {}, 0
+        for t in read(lf):gmatch("%d+") do if os.time() - tonumber(t) < 3600 then n = n + 1 keep[n] = t end end
+        if n < 6 then
+          keep[n + 1] = tostring(os.time())
+          if pcall(writefile, lf, table.concat(keep, ",")) then
+            pcall(writefile, "SAB/closer/close_" .. pid .. ".txt", ("pid=%d\nacct=%s\nt=%d\nwhy=sent away before the farm started: %s\n"):format(pid, tostring(me and me.Name), os.time(), (txt:gsub("[\r\n]", " ")):sub(1, 90)))
+          end
+        end
+        since = os.clock() + 60
+      end
+    end
+  end
+end)
 if not game:IsLoaded() then game.Loaded:Wait() end
 local SAB_PLACES = { [80959592833753] = true, [97201694246494] = true }
 if not SAB_PLACES[game.PlaceId] and game.GameId ~= 10638886777 then G.SAB_BOOTING = nil print("SAB altboot: not Stack A Butter Squishy - stopped") return end

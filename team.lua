@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 124 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 125 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -7219,6 +7219,7 @@ function T.cutText()
 end
 -- "cut" = close and come back, "stay" = leave it alone, nil = nothing is wrong
 function T.cutKind(txt, miss)
+  if txt and txt:lower():find("server is full", 1, true) then return "cut", "the server was still full" end
   if txt then
     local low, code = txt:lower(), tonumber(txt:match("[Ee]rror [Cc]ode:%s*(%d+)"))
     if code == 264 or code == 273 or low:find("another device", 1, true) or low:find("different device", 1, true) then return "stay", "opened somewhere else" end
@@ -7307,6 +7308,35 @@ function T.aliveLoop()
   end
   if G.SAB_TEAM == T then pcall(T.aliveWrite, "off") end -- (shut down by hand; after a team.lua reload the new copy signs)
 end
+function T.othersHere()
+  for _, n in ipairs(T.ACCOUNTS) do if n ~= T.me and Players:FindFirstChild(n) then return true end end
+  return false
+end
+-- windows of others that have left the game on purpose: ended 12 s later, when the server has let go of them
+function T.leaverStep()
+  if not T.closerOn() then return 0 end
+  local ok, fs = pcall(listfiles, T.CLOSER)
+  local n = 0
+  for _, f in ipairs(ok and fs or {}) do
+    local pid = tonumber(tostring(f):match("leaving_(%d+)%.txt$"))
+    if pid and pid ~= T.myPid() then
+      local okR, b = pcall(readfile, f)
+      b = tostring(okR and b or "")
+      local t = tonumber(b:match("t=(%d+)"))
+      local age = t and os.time() - t or 0
+      if age >= 12 then
+        pcall(function() delfile(f) end)
+        if age < 120 then
+          n = n + 1
+          local acct = b:match("acct=(%S+)") or "?"
+          pcall(writefile, T.CLOSER .. "/close_" .. pid .. ".txt", ("pid=%d\nacct=%s\nt=%d\nwhy=%s\n"):format(pid, acct, os.time(), b:match("why=([^\n]*)") or ""))
+          note("TEAM REOPEN: " .. acct .. " has left the game, its window is closed now")
+        end
+      end
+    end
+  end
+  return n
+end
 function T.closeMe(why, keep)
   local pid = T.myPid()
   if not pid or not T.closerOn() then
@@ -7320,6 +7350,15 @@ function T.closeMe(why, keep)
   note("TEAM REOPEN: closing this window, Real opens it again (" .. why .. ")")
   local SAB = G.SAB
   if SAB and SAB.saveConfig then pcall(SAB.saveConfig, "acct_" .. T.me) end
+  -- (v125, Dec 29 01:07: PINKYSAYSG was ended while still in the game; the server (six places) kept its place a while and
+  -- the reopened window was sent away: "Server is full - Please rejoin". So an account that is still in the game leaves
+  -- first; its script ends there, and one of the others asks the helper for it 12 s later: T.leaverStep.)
+  if not T.cutText() and T.othersHere() and G.SAB_TEAM_LEAVEFIRST ~= false then
+    pcall(writefile, T.CLOSER .. "/leaving_" .. pid .. ".txt", ("pid=%d\nacct=%s\nt=%d\nwhy=%s\n"):format(pid, T.me, os.time(), (tostring(why):gsub("[\r\n]", " "))))
+    pcall(function() game:Shutdown() end)
+    for _ = 1, 25 do task.wait(1) end
+    pcall(function() delfile(T.CLOSER .. "/leaving_" .. pid .. ".txt") end) -- (still here: the direct way)
+  end
   task.wait(1)
   pcall(writefile, T.CLOSER .. "/close_" .. pid .. ".txt", ("pid=%d\nacct=%s\nt=%d\nwhy=%s\n"):format(pid, T.me, os.time(), (tostring(why):gsub("[\r\n]", " "))))
   for _ = 1, 20 do
@@ -7348,7 +7387,8 @@ function T.reopenStep()
   local mine = T.reopenRead(T.me)
   if kind == "cut" then
     R.cutAt = R.cutAt or os.clock()
-    if os.clock() - R.cutAt < 60 then R.msg = why .. ", closing soon" return false end
+    local full = why:find("still full", 1, true) ~= nil
+    if os.clock() - R.cutAt < (full and 15 or 60) then R.msg = why .. ", closing soon" return false end
     if os.clock() < (R.netTry or 0) then return false end
     if not R.netAt then
       if not T.netOk() then R.netTry = os.clock() + 30 R.msg = why .. ", waiting for the internet" return false end
@@ -7358,9 +7398,9 @@ function T.reopenStep()
     -- once is a lot for one laptop
     local slot = 0
     for i, n in ipairs(T.ACCOUNTS) do if n == T.me then slot = i - 1 end end
-    if os.clock() - R.netAt < slot * 25 then R.msg = why .. ", closing soon" return false end
+    if not full and os.clock() - R.netAt < slot * 25 then R.msg = why .. ", closing soon" return false end
     -- (a kick without a reason we know, or only a silent server after a game update: once an hour, not three times)
-    if T.reopenCount(mine, now) >= ((why:find("(267)", 1, true) or why:find("stopped answering", 1, true)) and 1 or R.per) then
+    if T.reopenCount(mine, now) >= ((why:find("(267)", 1, true) or why:find("stopped answering", 1, true)) and 1 or full and 6 or R.per) then
       if R.msg ~= "limit" then R.msg = "limit" note("TEAM REOPEN: " .. why .. ", but it already closed " .. R.per .. " times in an hour - waiting") end
       return false
     end
@@ -7425,6 +7465,7 @@ function T.reopenLoop()
       local ok, err = pcall(T.reopenStep)
       if not ok and T.rc.err ~= tostring(err) then T.rc.err = tostring(err) note("TEAM REOPEN error: " .. T.rc.err) end
       pcall(T.reopenWrong)
+      pcall(T.leaverStep)
     end
   end
 end

@@ -14,6 +14,11 @@ local BRANCH = "dev"
 local G = getgenv()
 if type(G.SAB_BOOTING) == "number" and os.clock() - G.SAB_BOOTING < 240 then print("SAB altboot: already starting here") return end
 G.SAB_BOOTING = os.clock()
+pcall(function() -- (a sign that Real attached here: T.unattachedStep gives such a window longer to bring the farm up)
+  pcall(makefolder, "SAB") pcall(makefolder, "SAB/closer")
+  local pid = getpid and tonumber(getpid())
+  if pid then writefile("SAB/closer/boot_" .. pid .. ".txt", ("pid=%d\nt=%d\n"):format(pid, os.time())) end
+end)
 -- (Dec 29 01:07: a reopened account was sent away at once, "Server is full - Please rejoin": its old self still counted
 -- in the server of six places. The farm never came up there, so nobody asked for another try.) Until team.lua runs, this
 -- watches for Roblox's "Disconnected" box and has "CHURN closer" end the window; Real opens it again. Only when the

@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 126 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 127 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1132,7 +1132,7 @@ end
 -- 14 stations for them stood empty, 2-5 on each alt. So the Legendaries borrow what is idle there, all but T.FLEXKEEP
 -- (they are done in minutes; a best one found always has a station waiting, the main keeps glazing). And while finds are
 -- short the luck pets come before the Snail (T.findsShort). Off: SAB_TEAM_FLEX = false.
-T.FLEXKEEP = { main = 3, alt = 2 }
+T.FLEXKEEP = { main = 1, alt = 2 } -- (v127: the main 3 -> 1. Measured Dec 29: 3 of its stations always empty, 30 Legendaries rolled past)
 T.fx = { idle = 0, extra = 0, short = false, at = -1e9 }
 function T.flexExtra(base)
   local F, st = T.fx, tonumber(LP:GetAttribute("WaxStations")) or 0
@@ -1291,6 +1291,15 @@ function T.derbyWaxGuard0()
     for k in pairs(T.derbyWaxKeys()) do C.Targets[k] = nil end
   end
 end
+function T.dwRetick()
+  local D, C = T.dw, G.SAB and G.SAB.CFG
+  if T.role ~= "alt" or not (C and C.Targets and D.share and D.on and D.want) or T.off.on or T.campFirst or T.tr.active then return false end
+  if (LP:GetAttribute("SquishyEquipped") or "") ~= "" then return false end
+  local live = T.derbyWaxLive()
+  if live + T.qlLive() >= D.n or not T.derbyWaxRoom(live, select(2, freeStations())) then return false end
+  for k in pairs(T.derbyWaxKeys()) do C.Targets[k] = true end
+  return true
+end
 -- the hooks into CHURN; originals kept on its tables, so a reloaded team.lua wraps them and not the last wrapper
 function T.derbyWaxHooks()
   local SAB = G.SAB
@@ -1336,6 +1345,11 @@ function T.derbyWaxHooks()
     return L
   end
   HX._dwT = T
+  -- (v127: the guard takes the Legendary ticks away when all stations are full; they came back only at the next 6 s
+  -- tick, 16% of the time a station stood free)
+  T.conns[#T.conns + 1] = LP:GetAttributeChangedSignal("WaxingCount"):Connect(function()
+    if T.alive and G.SAB_TEAM == T then pcall(T.dwRetick) end
+  end)
   if T.dwConn then pcall(function() T.dwConn:Disconnect() end) end
   T.dwConn = LP:GetAttributeChangedSignal("SquishyEquipped"):Connect(function()
     if not T.alive or G.SAB_TEAM ~= T then return end
@@ -1622,6 +1636,8 @@ function T.cratePrice(n)
   return e and e.price or 0
 end
 function T.crateOk(n)
+  -- (v127: 6 opened in 15 min, ~5.5 s each, at least 4 of 6 prizes sold: not while the Derby share runs)
+  if T.dw.share == true and T.dw.on == true and G.SAB_TEAM_DERBYCRATES ~= true then return false end
   if not (T.bestOnly and BESTNAME) then return true end
   local bp = SI[BESTNAME] and tonumber(SI[BESTNAME].price) or 0
   return money() >= T.cratePrice(n) + bp
@@ -1695,7 +1711,7 @@ function T.crateGate()
   CR.wanted = function(n)
     if not orig(n) then return false end
     if T.alive and not T.crateOk(n) then
-      if not T.crateNoted then T.crateNoted = true note("TEAM: crates wait until the cash covers the crate and a " .. tostring(BESTNAME)) end
+      if not T.crateNoted then T.crateNoted = true note(T.dw.share and T.dw.on and "TEAM: no crates while the Derby share runs" or "TEAM: crates wait until the cash covers the crate and a " .. tostring(BESTNAME)) end
       return false
     end
     T.crateNoted = nil
@@ -7862,6 +7878,63 @@ function T.reopenWrong()
   note("TEAM REOPEN: " .. R.msg)
   return true
 end
+-- (v127, the user Dec 29 01:38: "sometimes ... when u relaunch the app, real executor can't quite attach it which
+-- doesn't let it load churn so make sure ... if it doesn't have churn loaded after specific time after relaunch then it
+-- relaunches again".) Nothing runs in such a window, so another account asks for it: the helper lists every window Real
+-- started (look.txt); one without a farm for 2.5 min - 5 min when at least the boot script runs there (boot_<pid>.txt) -
+-- is ended while an account is missing. At most 4 in half an hour: then it is Real itself (its key), not bad luck.
+function T.unattachedStep()
+  local R, now = T.rc, os.time()
+  if not T.reopenOn() or T.offlineOn() or not T.closerOn() or not T.isLead() or os.clock() < (R.uaAt or 0) then return 0 end
+  R.uaAt = os.clock() + 10
+  local ok, look = pcall(readfile, T.CLOSER .. "/look.txt")
+  if not ok then return 0 end
+  local here, n = {}, 0
+  local okL, fs = pcall(listfiles, T.CLOSER)
+  for _, f in ipairs(okL and fs or {}) do
+    local pid = tonumber(tostring(f):match("alive_(%d+)%.txt$"))
+    if pid then
+      local _, b = pcall(readfile, f)
+      b = tostring(b)
+      local t, acct = tonumber(b:match("t=(%d+)")), b:match("acct=(%S+)")
+      if t and now - t < 60 and acct and not here[acct] then here[acct] = true n = n + 1 end
+    end
+  end
+  R.uaSeen = R.uaSeen or {}
+  if n >= #T.ACCOUNTS then R.uaSeen = {} return 0 end
+  local seen, asked = {}, 0
+  for line in tostring(look):gmatch("[^\r\n]+") do
+    local pid, age = tonumber(line:match("pid=(%d+)")), tonumber(line:match("age=(%d+)"))
+    if pid and age and line:find("ours=yes", 1, true) and line:find("state=none", 1, true) then
+      local okB, b = pcall(readfile, T.CLOSER .. "/boot_" .. pid .. ".txt")
+      local bt = tonumber(okB and tostring(b):match("t=(%d+)") or nil)
+      local booted = bt ~= nil and now - bt <= age + 90
+      local okA, a = pcall(readfile, T.CLOSER .. "/alive_" .. pid .. ".txt")
+      local at = tonumber(okA and tostring(a):match("t=(%d+)") or nil)
+      if age >= (booted and 300 or 150) and not (at and now - at < 300) then
+        seen[pid] = R.uaSeen[pid] or os.clock()
+        if os.clock() - seen[pid] >= 20 and asked == 0 then
+          local hf, keep = T.CLOSER .. "/unattached.txt", {}
+          local _, h = pcall(readfile, hf)
+          for t in tostring(h):gmatch("%d+") do if now - tonumber(t) < 1800 then keep[#keep + 1] = t end end
+          if #keep >= 4 then
+            if not R.uaSaid then R.uaSaid = true note("TEAM REOPEN: 4 windows in half an hour came back without the farm - is Real's key still good? Waiting") end
+          else
+            keep[#keep + 1] = tostring(now)
+            if pcall(writefile, hf, table.concat(keep, ",")) then
+              asked, R.uaSaid = 1, nil
+              pcall(writefile, T.CLOSER .. "/close_" .. pid .. ".txt", ("pid=%d\nacct=?\nt=%d\nwhy=%s\n"):format(pid, now, booted and "the farm did not start in it" or "Real did not attach to it"))
+              note(("TEAM REOPEN: a window without the farm for %d s is closed, Real opens it again (%s)"):format(age, booted and "the farm did not start" or "Real did not attach"))
+              seen[pid] = os.clock() + 60
+            end
+          end
+        end
+      end
+    end
+  end
+  R.uaSeen = seen
+  return asked
+end
 function T.reopenLoop()
   pcall(T.reopenBack)
   while T.alive and G.SAB_TEAM == T do
@@ -7871,6 +7944,7 @@ function T.reopenLoop()
       if not ok and T.rc.err ~= tostring(err) then T.rc.err = tostring(err) note("TEAM REOPEN error: " .. T.rc.err) end
       pcall(T.reopenWrong)
       pcall(T.leaverStep)
+      pcall(T.unattachedStep)
     end
   end
 end

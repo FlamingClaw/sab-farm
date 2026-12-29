@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 127 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 128 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -5136,7 +5136,10 @@ function T.qlLive()
   return n
 end
 -- places on the stack now: only for lesser quest butters about to land, and until the count is in (60 s)
+-- (v128, live Dec 29 03:14: a Tornado Potato landed on PINKYSAYSG's full stack and counted, 0/5 -> 1/5; Lightning_God121's
+-- too. No place is needed any more, nothing is moved. SAB_TEAM_QLSLOTS = true: the old way.)
 function T.qlSlots()
+  if G.SAB_TEAM_QLSLOTS ~= true then return 0 end
   local Q, open, low = T.ql, 0, nil
   if not T.qlOpen() then return 0 end
   for _, q in ipairs(T.clan.rares or {}) do open = open + q.left low = math.min(low or q.rank, q.rank) end
@@ -5175,6 +5178,7 @@ function T.qlNeed(waxes)
     local have = 0
     for _, w in ipairs(waxes) do if w.rank >= q.rank and w.left <= Cn.resetsAt - os.time() - 60 then have = have + 1 end end
     if Q.landing and Q.landing.rank >= q.rank then have = have + 1 end
+    for _ in pairs(Q.away or {}) do have = have + 1 end -- (off its station a moment ago: landed or a hiccup, no new one yet)
     local m, easy = q.left - have - new, false
     for _, t in ipairs(T.DW_TIERS) do if t.secs <= T.DW_SLOWEST and (RANK[t.rar] or 0) >= q.rank then easy = true end end
     if m > 0 and not easy then -- (easy: the Derby butters count themselves)
@@ -5233,11 +5237,23 @@ function T.qlStep(C, held)
     live[w.id] = true
     if not Q.ids[w.id] and low and w.rank >= low and not w.best and not w.derby then fresh[#fresh + 1] = w end
   end
-  for id in pairs(Q.ids) do if not live[id] then gone[#gone + 1] = id end end
+  -- (v128, Dec 29 03:00: with the laptop short of memory a station read empty for a moment; its butter "landed", came back
+  -- as a new one and was paid for again - 68,000 points on the books, and the lane gave up. Gone = away for 25 s; an id
+  -- that was paid for once is not paid for twice.)
+  Q.away, Q.paid = Q.away or {}, Q.paid or {}
+  for id in pairs(Q.ids) do
+    Q.paid[id] = true
+    if live[id] then Q.away[id] = nil
+    else
+      if not Q.away[id] then Q.away[id] = os.clock() Cn.at = math.min(Cn.at, os.clock() - 50) end
+      if Q.first or os.clock() - Q.away[id] >= 25 then gone[#gone + 1] = id Q.away[id] = nil end
+    end
+  end
   for i, w in ipairs(fresh) do
     Q.ids[w.id], changed = true, true
     -- (a rejoin gives the stations new numbers: as many as were known are not paid twice)
-    if not (Q.first and i <= #gone) then Q.spent = Q.spent + T.qlPer(w.name) end
+    if not Q.paid[w.id] and not (Q.first and i <= #gone) then Q.spent = Q.spent + T.qlPer(w.name) end
+    Q.paid[w.id] = true
     if Q.landing then Q.landing = nil end
     Q.since = nil
   end

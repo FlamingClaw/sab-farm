@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 121 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 122 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -3961,7 +3961,7 @@ end
 function T.managedUI(U)
   if type(U) ~= "table" or type(U.managed) ~= "function" then return false end
   local L, alt, stop = {}, T.role == "alt", T.userStop()
-  if not T.homeIsIslands() then L.rejT = T.reopenOn() and "The team closes a cut off window, Real reopens it." or "Kept off, it would land in a public server." end
+  if not T.homeIsIslands() then L.rejT = T.reopenOn() and (T.closerOn() and "A cut off window is closed, Real reopens it." or "Start CHURN closer on the laptop for this.") or "Kept off, it would land in a public server." end
   if G.SAB_TEAM_ALTFPS ~= false and not stop then L.pfFps = ("The team keeps this at %d."):format(T.FPS) end
   L.pfMem = ("Kept at %d: helping pauses at 90%% of it."):format(T.MEMLIMIT)
   if G.SAB_TEAM_GHOST ~= false and not stop then L.ghostT = "The team keeps you hidden." end
@@ -7116,6 +7116,10 @@ T.ACCOUNTS = type(G.SAB_TEAM_ACCOUNTS) == "table" and G.SAB_TEAM_ACCOUNTS
 --    and only while every account that closed itself before also came back (else Real's key or option is off).
 -- At most 3 times an hour. Never after STOP or "Get ready", never when the account was opened somewhere else, never
 -- after a kick that speaks of a ban or cheating. Alone among strangers after a reopening: the farm stops there.
+-- (v122, live Dec 28 23:16: game:Shutdown() only goes back to Roblox's home screen, the program stays open and Real
+-- reopens nothing; 8 min later, with the program gone, Real had it back in the private server in seconds.) So the
+-- window is ended from outside: "CHURN closer" on the laptop reads SAB/closer/close_<pid>.txt. It also ends windows
+-- that hang before any script loads (Join Error), and knows from alive_<pid>.txt which ones are fine.
 -- It does nothing until it is armed: SAB/team_reopen.txt "on=1 gb=8" (T.setReopen). Off: SAB_TEAM_REOPEN = false.
 T.rc = { on = false, gb = 8, per = 3, cfgAt = -1e9, msg = "" }
 T.REOPENFILE = "SAB/team_reopen.txt"
@@ -7140,18 +7144,19 @@ local function rcFile(n) return "SAB/team_reopened_" .. n .. ".txt" end
 function T.reopenRead(n)
   local ok, b = pcall(readfile, rcFile(n))
   b = tostring(ok and b or "")
-  local r = { closed = tonumber(b:match("closed=(%d+)")), back = tonumber(b:match("back=(%d+)")), why = b:match("why=([^\n]*)") or "", hist = {} }
+  local r = { closed = tonumber(b:match("closed=(%d+)")), back = tonumber(b:match("back=(%d+)")), why = b:match("why=([^\n]*)") or "", pid = tonumber(b:match("pid=(%d+)")), hist = {} }
   for t in (b:match("hist=([%d,]*)") or ""):gmatch("%d+") do r.hist[#r.hist + 1] = tonumber(t) end
   return r
 end
 local function rcWrite(r)
   while #r.hist > 12 do table.remove(r.hist, 1) end
-  return (pcall(writefile, rcFile(T.me), ("closed=%s\nback=%s\nwhy=%s\nhist=%s\n"):format(tostring(r.closed or ""), tostring(r.back or ""), r.why or "", table.concat(r.hist, ","))))
+  return (pcall(writefile, rcFile(T.me), ("closed=%s\nback=%s\nwhy=%s\nhist=%s\npid=%s\n"):format(tostring(r.closed or ""), tostring(r.back or ""), r.why or "", table.concat(r.hist, ","), tostring(r.pid or ""))))
 end
 -- loaded again after closing itself: said once, and written down as the proof that reopening works
 function T.reopenBack()
   local r = T.reopenRead(T.me)
   if not r.closed or r.back then return false end
+  if r.pid and r.pid == T.myPid() then return false end -- (team.lua loaded again in the window that is about to close)
   r.back = os.time()
   rcWrite(r)
   if r.back - r.closed < 1800 then T.rc.backAt = os.clock() end
@@ -7197,15 +7202,29 @@ function T.reopenCount(r, now)
   return n
 end
 -- the others: is somebody closed right now, and did everybody who closed itself come back?
+T.PROOFSECS = 3 * 3600
 function T.reopenProven(now)
   local seen = false
   for _, n in ipairs(T.ACCOUNTS) do
     local r = T.reopenRead(n)
+    if r.closed and now - r.closed > T.PROOFSECS then r = {} end -- (old news: a free key lasts a day)
     if r.closed and r.back and r.back - r.closed < 600 then seen = true end
     if r.closed and r.back and r.back - r.closed >= 600 then return false, n .. " did not come back by itself last time" end
     if r.closed and not r.back then return false, now - r.closed < 300 and (n .. " is reopening") or (n .. " did not come back") end
   end
-  return seen, seen and "" or "not tried yet"
+  return seen, seen and "" or "not tried lately"
+end
+function T.trialMine(now)
+  if T.role == "main" or os.clock() - T.loadedAt < 300 then return false end
+  local ok, b = pcall(readfile, T.CLOSER .. "/trial.txt")
+  local t = tonumber(ok and tostring(b):match("t=(%d+)") or nil)
+  if not t or now - t > 60 then return false end
+  local proven, what = T.reopenProven(now)
+  if proven or what ~= "not tried lately" then return false end
+  for _, n in ipairs(T.ACCOUNTS) do -- (the first alt that is in the server)
+    if n ~= MAIN and (n == T.me or Players:FindFirstChild(n)) then return n == T.me end
+  end
+  return false
 end
 function T.reopenShow(now) -- a show running, or 15 min before one
   local ok, busy = pcall(function()
@@ -7225,29 +7244,65 @@ function T.netOk() -- asked in its own thread, at most 10 s
   while not got and os.clock() - t0 < 10 do task.wait(0.5) end
   return got and ok
 end
-function T.closeMe(why)
+T.CLOSER = "SAB/closer"
+function T.myPid()
+  local f = getpid or get_pid or getprocessidentifier
+  local ok, p = pcall(function() return f() end)
+  p = ok and tonumber(p) or nil
+  return p and p > 0 and math.floor(p) or nil
+end
+function T.closerOn() -- the helper on the laptop is running (it signs every 5 s)
+  local ok, b = pcall(readfile, T.CLOSER .. "/helper.txt")
+  local t = tonumber(ok and tostring(b):match("t=(%d+)") or nil)
+  return t ~= nil and math.abs(os.time() - t) < 30
+end
+function T.aliveWrite(state)
+  local pid = T.myPid()
+  if not pid then return false end
+  if not T.rc.dir then T.rc.dir = true pcall(function() if not isfolder(T.CLOSER) then makefolder(T.CLOSER) end end) end
+  return (pcall(writefile, T.CLOSER .. "/alive_" .. pid .. ".txt", ("pid=%d\nacct=%s\nt=%d\nstate=%s\n"):format(pid, T.me, os.time(), state)))
+end
+-- in a thread of its own: it must go on while a check of the internet or a stuck job waits
+function T.aliveLoop()
+  while T.alive and G.SAB_TEAM == T do
+    local S = G.SAB and G.SAB.S
+    pcall(T.aliveWrite, S and S.alive == false and "off" or (T.rc.cutAt and "cut" or "ok"))
+    task.wait(10)
+  end
+  if G.SAB_TEAM == T then pcall(T.aliveWrite, "off") end -- (shut down by hand; after a team.lua reload the new copy signs)
+end
+function T.closeMe(why, keep)
+  local pid = T.myPid()
+  if not pid or not T.closerOn() then
+    if T.rc.msg ~= "closer" then T.rc.msg = "closer" note("TEAM REOPEN: " .. why .. ", but CHURN closer is not running on the laptop") end
+    return false
+  end
   local r, now = T.reopenRead(T.me), os.time()
-  r.closed, r.back, r.why = now, nil, why
+  r.closed, r.back, r.why, r.pid = now, nil, why, pid
   r.hist[#r.hist + 1] = now
   if not rcWrite(r) then return false end -- (without the note there is no limit: rather stay)
   note("TEAM REOPEN: closing this window, Real opens it again (" .. why .. ")")
   local SAB = G.SAB
   if SAB and SAB.saveConfig then pcall(SAB.saveConfig, "acct_" .. T.me) end
   task.wait(1)
-  pcall(function() game:Shutdown() end)
-  task.wait(15)
-  -- (still here: the executor does not let it)
+  pcall(writefile, T.CLOSER .. "/close_" .. pid .. ".txt", ("pid=%d\nacct=%s\nt=%d\nwhy=%s\n"):format(pid, T.me, os.time(), (tostring(why):gsub("[\r\n]", " "))))
+  for _ = 1, 20 do
+    task.wait(1)
+    if keep and keep() then break end -- (a voluntary close: something came into the hands meanwhile)
+  end
+  -- (still here: the helper did not do it. The request is taken back, so that it cannot hit later)
+  pcall(function() delfile(T.CLOSER .. "/close_" .. pid .. ".txt") end)
   r.closed, r.back = nil, nil
   rcWrite(r)
-  T.rc.stuck = os.clock()
-  T.rc.msg = "this window could not be closed by the script"
+  T.rc.stuck = os.clock() - ((T.rc.cutAt or (keep and keep())) and 1500 or 0) -- (cut off, or busy after all: again in 5 min)
+  T.rc.msg = "this window could not be closed"
   note("TEAM REOPEN: " .. T.rc.msg)
   return false
 end
 function T.reopenStep()
   local R, SAB, now = T.rc, G.SAB, os.time()
   if not T.reopenOn() or (R.stuck and os.clock() - R.stuck < 1800) then R.cutAt = nil return false end
-  if T.offlineOn() or T.userStop() then R.cutAt, R.msg = nil, "" return false end
+  if T.offlineOn() or (T.userStop() and not R.halted) or not (SAB and SAB.S) or SAB.S.alive == false then R.cutAt, R.netAt, R.msg = nil, nil, "" return false end
   local kind, why = T.cutKind(T.cutText(), T.fz.miss)
   if kind == "stay" then
     if R.msg ~= why then R.msg = why note("TEAM REOPEN: left alone, " .. why) end
@@ -7257,29 +7312,49 @@ function T.reopenStep()
   local mine = T.reopenRead(T.me)
   if kind == "cut" then
     R.cutAt = R.cutAt or os.clock()
-    -- the main first, the others 20 s apart: six clients starting at once is a lot for one laptop
+    if os.clock() - R.cutAt < 60 then R.msg = why .. ", closing soon" return false end
+    if os.clock() < (R.netTry or 0) then return false end
+    if not R.netAt then
+      if not T.netOk() then R.netTry = os.clock() + 30 R.msg = why .. ", waiting for the internet" return false end
+      R.netAt = os.clock()
+    end
+    -- the main first, the others 25 s apart, counted from the moment the internet is back: six clients starting at
+    -- once is a lot for one laptop
     local slot = 0
     for i, n in ipairs(T.ACCOUNTS) do if n == T.me then slot = i - 1 end end
-    if os.clock() - R.cutAt < 60 + slot * 20 then R.msg = why .. ", closing soon" return false end
-    if T.reopenCount(mine, now) >= R.per then
+    if os.clock() - R.netAt < slot * 25 then R.msg = why .. ", closing soon" return false end
+    -- (a kick without a reason we know, or only a silent server after a game update: once an hour, not three times)
+    if T.reopenCount(mine, now) >= ((why:find("(267)", 1, true) or why:find("stopped answering", 1, true)) and 1 or R.per) then
       if R.msg ~= "limit" then R.msg = "limit" note("TEAM REOPEN: " .. why .. ", but it already closed " .. R.per .. " times in an hour - waiting") end
       return false
     end
-    if not T.netOk() then R.msg = why .. ", waiting for the internet" return false end
-    if T.cutKind(T.cutText(), T.fz.miss) ~= "cut" then R.cutAt = nil return false end
+    if not T.netOk() then R.netAt, R.netTry = nil, os.clock() + 30 R.msg = why .. ", waiting for the internet" return false end
+    if T.cutKind(T.cutText(), T.fz.miss) ~= "cut" then R.cutAt, R.netAt = nil, nil return false end
     return T.closeMe(why)
   end
-  R.cutAt, R.msg = nil, ""
+  R.cutAt, R.netAt, R.msg = nil, nil, ""
   local gb = (tonumber(SAB and SAB.PF and SAB.PF.memReal) or 0) / 1024
-  if gb < R.gb or os.clock() - T.loadedAt < 1800 then return false end
-  local proven, what = T.reopenProven(now)
-  if not proven then R.msg = ("%.1f GB, not closing: %s"):format(gb, what) return false end
+  local why2 = ("%.1f GB of memory"):format(gb)
+  if gb < R.gb or os.clock() - T.loadedAt < 1800 then
+    -- somebody is too big and nobody has shown lately that Real still brings accounts back (its free key lasts a
+    -- day): the first alt there tries it, so that the main is not the one that comes back without its script
+    if not T.trialMine(now) or not T.closerOn() then return false end
+    why2 = "trying out whether Real brings accounts back"
+  else
+    if not T.closerOn() then R.msg = why2 .. ", CHURN closer is not running" return false end
+    local proven, what = T.reopenProven(now)
+    if not proven then
+      R.msg = why2 .. ", not closing yet: " .. what
+      if what == "not tried lately" then pcall(writefile, T.CLOSER .. "/trial.txt", ("t=%d by=%s"):format(now, T.me)) end
+      return false
+    end
+  end
   if T.reopenCount(mine, now) >= 1 or T.reopenShow(now) or T.campFirst or T.offBlock() or not (SAB.S and SAB.S.running) then return false end
   if not T.netOk() then return false end
   SAB.S.running = false -- (nothing new is picked up while it closes)
   task.wait(4)
   if T.offBlock() or T.offlineOn() then SAB.S.running = true return false end
-  local gone = T.closeMe(("%.1f GB of memory"):format(gb))
+  local gone = T.closeMe(why2, T.offBlock)
   SAB.S.running = true
   return gone
 end
@@ -7768,6 +7843,7 @@ task.spawn(function()
   task.spawn(T.holdPullLoop)
   task.spawn(T.beatLoop)
   task.spawn(T.reopenLoop)
+  task.spawn(T.aliveLoop)
   while T.alive and G.SAB_TEAM == T do
     local SAB = G.SAB
     if SAB and SAB.S and SAB.S.alive and T.role == "alt" and isLimited(LP:GetAttribute("SquishyEquipped")) then

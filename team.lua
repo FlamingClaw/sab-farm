@@ -209,7 +209,7 @@ local function freeStations()
   local free = math.max(0, (tonumber(LP:GetAttribute("WaxStations")) or 0) - busy)
   -- (Dec 25: stations set aside for the Derby waxes do not exist for anything but those - T.derbyWax)
   local D = T.dw
-  if D and (D.n or 0) > 0 and T.derbyWaxLive then return math.max(0, free - math.max(0, D.n - T.derbyWaxLive())), free end
+  if D and (D.n or 0) > 0 and T.derbyWaxLive then return math.max(0, free - math.max(0, D.n - T.derbyWaxLive() - T.qlLive())), free end
   return free, free
 end
 T.freeStations = freeStations
@@ -327,6 +327,7 @@ local function writeMe()
     "off=" .. tostring(T.off and T.off.on and T.off.msg or ""),
     "dw=" .. tostring(T.dw and (T.role == "main" and T.dw.on and T.dw.live or T.dw.n) or 0), "dwcan=" .. tostring(T.dw and T.dw.can == true), "dwh=" .. tostring(T.dw and T.dw.helped or 0),
   }
+  if T.qlStatus then local ok, a, b, c = pcall(T.qlStatus) if ok then L[#L + 1], L[#L + 2], L[#L + 3] = a, b, c end end -- (v125q)
   T.mine = L
   pcall(writefile, DIR .. "/" .. T.me .. ".txt", table.concat(L, "\n"))
 end
@@ -656,7 +657,7 @@ local function clanState()
   if not d then Cn.at = os.clock() - 50 return Cn end -- a failed call keeps what was known
   Cn.known = true
   local t = d.tasks
-  Cn.need, Cn.open, Cn.done, Cn.n, Cn.left, Cn.texts, Cn.giveRar = false, 0, 0, 0, {}, {}, nil
+  Cn.need, Cn.open, Cn.done, Cn.n, Cn.left, Cn.texts, Cn.giveRar, Cn.rares = false, 0, 0, 0, {}, {}, nil, {}
   local clan = type(d.clan) == "table" and d.clan or nil
   Cn.inClan = d.inClan == true or (clan ~= nil and clan.name ~= nil)
   Cn.name = clan and (tostring(clan.name or "") .. (clan.tag and (" [" .. tostring(clan.tag) .. "]") or "") .. (clan.level and (" lv" .. tostring(clan.level)) or "")) or ""
@@ -693,6 +694,11 @@ local function clanState()
         if kind == "rare" then
           local q = tostring(x.desc or ""):match("[Ss]tack %d+ (.-) butters? or rarer")
           Cn.rareRar = (q and RANK[q]) and q or RANKS[#RANKS]
+          if not q then q = tostring(x.desc or ""):match("[Ss]tack an? (.-) butter or rarer") end
+          local g, p = tonumber(x.goal) or 1, tonumber(x.progress) or 0
+          if q and RANK[q] then -- (T.qlNeed; one whose rarity cannot be read is left to the best butters)
+            Cn.rares[#Cn.rares + 1] = { id = tostring(x.id or x.desc):gsub("[,\n]", " "), rank = RANK[q], rar = q, left = math.max(1, g - p), text = ("%s %d/%d"):format(tostring(x.desc), p, g) }
+          end
         end
         Cn.left[kind] = math.max(Cn.left[kind] or 0, math.max(1, (tonumber(x.goal) or 1) - (tonumber(x.progress) or 0)))
         Cn.texts[#Cn.texts + 1] = ("%s %d/%d"):format(tostring(x.desc or x.text or kind), tonumber(x.progress) or 0, tonumber(x.goal) or 0)
@@ -1111,7 +1117,7 @@ function T.derbyWaxRoom(live, real)
   if T.role == "main" then
     if T.feed.limPause then return false end
     for _, s in ipairs(T.peers()) do if s.fresh and isLimited(s.holding) then return false end end
-    if T.dm.on or D.share then return live < D.n and real > 0 end
+    if T.dm.on or D.share then return live < D.n and real > 0 end -- (the main has no quest lane)
     if live < T.DW_MAINMAX and real > T.DW_MAINKEEP + 1 then return true end
     -- (its Auto Roll stopped on one just now: that one is still taken, or the rolls would wait on the pad)
     -- (that one only, and never one of the two kept free)
@@ -1119,7 +1125,7 @@ function T.derbyWaxRoom(live, real)
     if pn and T.isDerbyWax(pn) then return true, key(pn) end
     return false
   end
-  return live < D.n and real > 0
+  return live + T.qlLive() < D.n and real > 0
 end
 -- called at the end of altTick (the main: after mainTick), after the targets are set (they are made anew every tick)
 -- (v117, seen Dec 26 20:07) With the wax-speed pets the best butters finish faster than they are found: 7 of the main's
@@ -1131,7 +1137,7 @@ T.fx = { idle = 0, extra = 0, short = false, at = -1e9 }
 function T.flexExtra(base)
   local F, st = T.fx, tonumber(LP:GetAttribute("WaxStations")) or 0
   local real = select(2, T.freeStations()) or 0
-  local others = math.max(0, st - real - T.derbyWaxLive())
+  local others = math.max(0, st - real - T.derbyWaxLive() - T.qlLive())
   F.idle = math.max(0, st - base - others)
   -- (the pets: at the earliest 15 min after the last change, a team change costs ~15 s)
   local short = F.short
@@ -1234,7 +1240,7 @@ function T.derbyWax(C, held)
     for _, t in ipairs(T.DW_TIERS) do for k in pairs(t.keys) do if not now[k] and k ~= hk and need[k] == nil then C.Targets[k] = nil end end end
   end
   if D.share and D.on then T.shareApply(C, held) end
-  T.derbyWaxGuard()
+  T.derbyWaxGuard() -- (its end: the quest lane, T.qlStep)
   if D.share and D.on and not max then
     if T.role == "main" then T.mode = tostring(T.mode) .. (" | Derby waxes %d/%d"):format(live, D.n) end
   elseif T.role == "main" and D.on and not max then T.mode = tostring(T.mode) .. (" | Derby waxes on idle stations: %d"):format(live) end
@@ -1245,6 +1251,13 @@ function T.derbyWax(C, held)
 end
 -- between two ticks (6 s): a station set aside is never taken by a best butter, and no more than D.n are waxed
 function T.derbyWaxGuard()
+  T.derbyWaxGuard0()
+  local C = G.SAB and G.SAB.CFG
+  if not (C and type(C.Targets) == "table") then return end
+  local ok, e = pcall(T.qlStep, C, LP:GetAttribute("SquishyEquipped"))
+  if not ok and T.ql.err ~= tostring(e) then T.ql.err = tostring(e) note("TEAM QUEST LANE error: " .. T.ql.err) end
+end
+function T.derbyWaxGuard0()
   local D = T.dw
   local SAB = G.SAB
   local C = SAB and SAB.CFG
@@ -1274,7 +1287,7 @@ function T.derbyWaxGuard()
       end
     end
   end
-  if (held == nil or held == "") and T.derbyWaxLive() >= D.n then
+  if (held == nil or held == "") and T.derbyWaxLive() + T.qlLive() >= D.n then
     for k in pairs(T.derbyWaxKeys()) do C.Targets[k] = nil end
   end
 end
@@ -1292,7 +1305,7 @@ function T.derbyWaxHooks()
     if T.dw.seen == 0 then return L end
     local out = {}
     for _, w in ipairs(L) do
-      if T.isDerbyWax(w.name) and T.dw.ids[tostring(w.id or "")] or (T.dw.share and T.dw.on and T.maybeDerbyWax(w.name)) then
+      if T.isDerbyWax(w.name) and T.dw.ids[tostring(w.id or "")] or (T.dw.share and T.dw.on and T.maybeDerbyWax(w.name)) or T.ql.ids[tostring(w.id or "")] then
         if TM.running then TM.running[w.id or "?"] = nil end -- (else its end would call for them)
       else out[#out + 1] = w end
     end
@@ -1522,7 +1535,7 @@ local function altTick()
   -- holding something with no station free (a gift to wax, an index butter): after 60 s it is sold
   -- rather than blocking everything else (never a Sushi or a Limited - those wait for a station)
   local hk = held and held ~= "" and key(held) or nil
-  if hk and T.freeFor(held) == 0 and not isTop(hk) and not isLimited(held) and not (T.dw.want and T.isDerbyWax(hk)) then
+  if hk and T.freeFor(held) == 0 and not isTop(hk) and not isLimited(held) and not (T.dw.want and T.isDerbyWax(hk)) and not T.qlKeep(hk) then
     T.stuckSince = T.stuckSince or os.clock()
     if os.clock() - T.stuckSince > 60 then
       Tg[hk] = nil
@@ -1547,6 +1560,7 @@ local function altTick()
   T.mode = (T.bestOnly and ("best only: " .. tostring(BEST) .. (full and (" (my stack is full of them: " .. F.best .. "/" .. F.cap .. (T.glazeHere and ", glaze-farming them here: the main's stations are all busy)" or ", none waxed here)")) or (T.starter and " (new account: climbing with the best butter it can afford, the team sends the best one)" or ""))) or ((P.need or guildLate) and "keep+wax (quest)" or "sell (pulls go on)")) .. (giftWaiting and (C.Targets[key(held)] and ", gift to wax" or ", gift to sell") or "")
     .. (T.campSkip() and ", no campfire" or wantUp and ", campfire waits" or ", campfire on")
     .. (T.dw.n > 0 and (" | Derby waxes %d/%d"):format(T.dw.live or 0, T.dw.n) or "")
+    .. ((T.ql.need > 0 or next(T.ql.ids)) and (" | quest butters: %d waxing, %d to find"):format(T.qlLive(), T.ql.need) or "")
   if T.dm.on then T.mode = ("ALL IN for the Derby until %s: %d stations wax for help points"):format(os.date("%H:%M", T.dm.till), T.dw.live or 0) end
 end
 
@@ -1900,8 +1914,8 @@ end
 -- one give at a time)
 -- (v119, Dec 27: with several stacks full, alts walked to the same account at once and all but one were
 -- refused.) The one who writes its name first gives; the others hold theirs 12 s. SAB_TEAM_GIVECLAIM = false: off.
-function T.giveClaim(to)
-  if G.SAB_TEAM_GIVECLAIM == false or T.role == "main" then return true end
+function T.giveClaim(to, mainToo) -- mainToo: the main asks as well (its quest gifts; its best butters never wait)
+  if G.SAB_TEAM_GIVECLAIM == false or (T.role == "main" and not mainToo) then return true end
   local f = "SAB/team_giveto_" .. tostring(to) .. ".txt"
   local function other()
     local ok, v = pcall(readfile, f)
@@ -1953,6 +1967,8 @@ local function bestFill()
   for _, e in ipairs(st.entries) do if e.glaze and e.glaze ~= "" then F.glazed = F.glazed + 1 end end
   for _, e in ipairs(st.entries) do if (BEST and key(e.name) == BEST) or e.limited or isLimited(e.name) then n = n + 1 end end
   F.inStack = n -- (without the ones still waxing)
+  F.plain = 0 -- (T.questSlots may move these)
+  for _, e in ipairs(st.entries) do if BEST and key(e.name) == BEST and (e.glaze or "") == "" then F.plain = F.plain + 1 end end
   local p = myPlot()
   local ws = p and p:FindFirstChild("WaxStations")
   for _, w in ipairs(ws and ws:GetChildren() or {}) do
@@ -2125,7 +2141,7 @@ function T.padFlow()
   -- (v110: a quest's butter is not bought with no station for it: it was held for 60 s and sold, or given to an alt
   -- that had no use for it, while the best one waited on the pad. One the index misses still is.)
   if G.SAB_TEAM_PADFIX ~= false and T.role == "alt" and T.bestOnly and key(pn) ~= BEST
-    and not T.indexMisses(key(pn)) then return false end
+    and not T.indexMisses(key(pn)) and not T.qlKeep(key(pn)) then return false end
   local b = buyPrompt()
   local price = SI[pn] and tonumber(SI[pn].price)
   if not (b and b.Enabled and price and money() >= price) then return false end -- (no money: rolled on)
@@ -2140,10 +2156,19 @@ function T.padFlow()
   pcall(fireproximityprompt, b)
   local t0 = os.clock()
   repeat task.wait(0.15) until LP:GetAttribute("SquishyEquipped") or os.clock() - t0 > 4
-  SAB.S.running = true
   local got = LP:GetAttribute("SquishyEquipped")
+  if got and T.qlGiftTo(got) then -- (v125q: for a give quest; an alt's hand handler is already at it, CHURN waits)
+    T.hu.bought = T.hu.bought + 1
+    if T.role == "main" then
+      local okG, did = pcall(T.qlGiveNow)
+      if not (okG and did) then SAB.S.running = true end
+    end
+    return true
+  end
+  SAB.S.running = true
   if not got or got == "" then return true end
   T.hu.bought = T.hu.bought + 1
+  if T.qlWants(key(got)) then note(("TEAM QUEST LANE: holding %s for the next free station, rolling on"):format(tostring(got))) return true end
   local to = takerFor(key(got))
   if to and os.clock() >= (T.feed.globalWait or 0) and give(to) then
     T.hu.passed = T.hu.passed + 1
@@ -2282,7 +2307,7 @@ local function mainTick()
     local keep, wax = T.shareBest(held)
     noBest, noWax = not keep, not wax
   end
-  local function mainKeeps(k) return (k == BEST and not noBest) or LIMITED[k] or need[k] ~= nil or (T.dw.on and T.dw.want and T.isDerbyWax(k)) end
+  local function mainKeeps(k) return (k == BEST and not noBest) or LIMITED[k] or need[k] ~= nil or (T.dw.on and T.dw.want and T.isDerbyWax(k)) or (T.ql.gift ~= nil and T.ql.gift[k] == true) end
   T.mainKeeps = mainKeeps
   local feedIdx = G.SAB_TEAM_MAINFEEDIDX == true
   for k in pairs(GOOD) do if (mainKeeps(k) or not T.bestOnly) and not (T.feed.soldNote and held and key(held) == k) then C.Targets[k] = true end end
@@ -3797,6 +3822,14 @@ T.conns[#T.conns + 1] = LP:GetAttributeChangedSignal("SquishyEquipped"):Connect(
       local ok, did = pcall(T.guildTick, true)
       if not (ok and did) and SAB then SAB.S.running = true end
     end)
+  elseif T.alive and held and held ~= "" and T.role == "main" and not T.giving and G.SAB and G.SAB.S.running and T.qlGiftTo(held) then
+    -- (v125q) the main's own give quest: one butter handed over, ~4 s, never while a glaze is about to land
+    G.SAB.S.running = false
+    task.spawn(function()
+      task.wait(0.3)
+      local ok, did = pcall(T.qlGiveNow)
+      if not (ok and did) and G.SAB then G.SAB.S.running = true end
+    end)
   end
 end)
 local stop0 = T.stop
@@ -4370,7 +4403,7 @@ function T.rollWanted(holding)
           best = true
         end
       else
-        local lesser = noRoom and key(n) ~= BEST and not T.indexMisses(key(n))
+        local lesser = noRoom and key(n) ~= BEST and not T.indexMisses(key(n)) and not T.qlKeep(key(n))
         if not lesser and ((SAB.IX and SAB.IX.want and SAB.IX.want(key(n))) or (SAB.CFG.Targets or {})[key(n)]) then return n end
       end
     end
@@ -4659,7 +4692,7 @@ function T.longWaxes()
   local ws = P and P:FindFirstChild("WaxStations")
   for _, st in ipairs(ws and ws:GetChildren() or {}) do
     local v = st:GetAttribute("HasSquishy") and SI[T.waxName(st) or ""]
-    if type(v) == "table" and (tonumber(v.waxDuration) or 0) >= 3600 then n = n + 1 end
+    if type(v) == "table" and (tonumber(v.waxDuration) or 0) >= 3600 and not T.ql.ids[tostring(st:GetAttribute("PourId") or "")] then n = n + 1 end
   end
   T.lm.n = n
   return n
@@ -4815,7 +4848,7 @@ function T.arUnstick()
   if pn and isLimited(pn) then return false end
   local wanted = pn and ((SAB.IX.want and SAB.IX.want(key(pn))) or SAB.CFG.Targets[key(pn)])
   -- (v113: the share keeps the main's Auto Roll choices on with every station busy: one it has no station for is rolled past)
-  if wanted and T.dw.share and T.dw.on and key(pn) ~= BEST and not T.indexMisses(key(pn)) and select(2, T.freeStations()) <= 0 then wanted = false end
+  if wanted and T.dw.share and T.dw.on and key(pn) ~= BEST and not T.indexMisses(key(pn)) and not T.qlKeep(key(pn)) and select(2, T.freeStations()) <= 0 then wanted = false end
   local stale = pn and U.padSince and os.clock() - U.padSince >= (wanted and 60 or (T.dm.on or (T.dw.share and T.dw.on)) and 4 or 20)
   local stopped = not wanted and U.pausedSince and os.clock() - U.pausedSince >= 8
   if not (stale or stopped) or os.clock() < U.at then return false end
@@ -4900,7 +4933,9 @@ function T.questSlots()
   local Cn = T.clan
   local stack, rare = Cn.inClan and (Cn.left.stack or 0) or 0, Cn.inClan and (Cn.left.rare or 0) or 0
   -- (v114: with every station on Legendaries no best one is waxed for a rare quest: its slots would stay empty all day)
-  if T.shareAll() then rare = 0 end
+  -- (v125q: with the quest lane a place is only open while a lesser quest butter is about to land - best ones need none)
+  if G.SAB_TEAM_QUESTLANE ~= false and T.dw.share and T.dw.on and #(Cn.rares or {}) > 0 then rare = T.qlSlots()
+  elseif T.shareAll() then rare = 0 end
   Q.want = math.min(20, stack + rare)
   Q.rank = (stack == 0 and rare > 0) and (RANK[Cn.rareRar or ""] or #RANKS) or 1
   if os.clock() < Q.at then return false end
@@ -4990,6 +5025,348 @@ function T.questSlots()
   end
   return false
 end
+---------------------------------------------------------------- quest lane (v125q, Dec 29)
+-- The user, Dec 29 01:03: "the rare butter quest doesn't really have to be done unless you can make something really
+-- sophisticated and very good where it only places whatever butter is needed and then keeps farming derby and stuff, that
+-- way we get both the quest done as well as the derby farm keeps going."
+-- WHAT COUNTS (ClanConfig: kind "rare" = "Stack N <rarity> butters or rarer"; the count itself is the server's): a wax that
+--   lands ON THE STACK. Seen live: a finished best butter counts, also on a full stack (it takes a plain one's place, Dec 25
+--   19:14); a lesser one on a stack full of the best goes to storage and does not (Dec 10); storage -> stack does not either.
+--   So a lesser quest butter needs one place, at the moment it lands: T.questSlots opens it T.QL_SLOT s before (T.qlSlots).
+-- HOW: exactly the missing number of stations (what waxes already and ends before the reset counts, best ones too) takes
+--   the rarity that counts and waxes shortest, when one rolls by. With every station busy it is held in hand and the
+--   lever is pulled on (T.holdPullStep) until the next one frees. Everything else stays on the Derby. A lane wax counts
+--   as one of the Derby share's stations, so FlamedYou2 keeps its few for the best butter.
+-- COST: T.qlPer = what that station would have earned in the Derby; at most SAB_TEAM_QUESTLANE_MAX (8000) per account and
+--   day, else the quest is skipped and the log says why. Two quest butters that landed and did not count: no more that day.
+-- GIFTS (T.qlGiftTo): for this account's own give quests, the main's too. A butter goes to an account whose rare quest
+--   still needs it; else a Legendary goes where a Derby station is free; else (only for "give a <rarity> butter") to one
+--   that sells it, once nobody needs it. One trip per T.QL_TRIP s. Never a best butter, never a Limited.
+-- WHO SETS WHAT: ticks only its own butters, after T.derbyWax has set the rest (T.qlStep); reads quests and stations anew
+--   every time. SAB/team_quest_<Name>.txt keeps only the day's cost, the last trip and which quests were begun.
+-- Off: getgenv().SAB_TEAM_QUESTLANE = false (rare quests wait for best butters, as in v114).
+T.QL_SLOT, T.QL_TRIP, T.QL_WIDEN, T.QL_PPM, T.QL_HOLD = 300, 120, 900, 8, 20
+T.QLFILE = "SAB/team_quest_" .. T.me .. ".txt"
+T.ql = { need = 0, keys = {}, all = {}, set = {}, ids = {}, n = 0, spent = 0, bad = 0, trip = 0, reset = 0, begun = {}, said = {}, skipAt = {}, first = true, at0 = os.clock() }
+pcall(function()
+  local Q, b = T.ql, tostring(readfile(T.QLFILE))
+  for _, k in ipairs({ "reset", "spent", "bad", "trip" }) do Q[k] = tonumber(b:match("%f[%w]" .. k .. "=(%d+)")) or 0 end
+  for _, k in ipairs({ "begun", "said", "ids" }) do for x in (b:match("\n" .. k .. "=([^\n]*)") or ""):gmatch("[^,]+") do Q[k][x] = true end end
+end)
+function T.qlSave()
+  local Q = T.ql
+  local function l(t) local o = {} for k in pairs(t) do o[#o + 1] = tostring(k) end table.sort(o) return table.concat(o, ",") end
+  pcall(writefile, T.QLFILE, ("reset=%d spent=%d bad=%d trip=%d\nbegun=%s\nsaid=%s\nids=%s\n"):format(Q.reset, Q.spent, Q.bad, Q.trip, l(Q.begun), l(Q.said), l(Q.ids)))
+end
+function T.qlMax() return tonumber(G.SAB_TEAM_QUESTLANE_MAX) or 8000 end
+function T.qlOpen() -- the guild's quests are known and still today's
+  local Cn = T.clan
+  return G.SAB_TEAM_QUESTLANE ~= false and Cn.inClan == true and T.bestOnly and BEST ~= nil and not T.dm.on and (Cn.resetsAt or 0) > os.time()
+end
+function T.qlOn() return T.role == "alt" and T.dw.share == true and T.dw.on == true and T.qlOpen() end
+-- how long this butter waxes here with the pets worn now (the game's own sum, before the guildmates' helps)
+function T.qlSecs(n)
+  local base = tonumber((SI[n] or {}).waxDuration)
+  if not base then return nil end
+  local ok, v = pcall(function() return require(RS.Modules.GamepassPerks).getWaxDuration(LP, n) end)
+  v = ok and tonumber(v) or base
+  if v <= 0 or v > base * 1.01 then v = base end
+  T.ql.fast = math.min(T.ql.fast or 1, v / base)
+  return v
+end
+-- Derby points one station gives up for it: 3 helps take 30% off, a head start (about every second wax) half; its own
+-- 43 points (helps, stack, rare) come back. The best speed seen: the pets change for seconds at every placing.
+function T.qlPer(n)
+  T.qlSecs(n)
+  local s = (tonumber((SI[n] or {}).waxDuration) or 0) * (T.ql.fast or 1) * 0.7 * 0.75
+  return math.max(0, math.floor(s / 60 * T.QL_PPM - 43))
+end
+function T.qlWaxes()
+  local out, now = {}, workspace:GetServerTimeNow()
+  local P, TM = myPlot(), G.SAB and G.SAB.TM
+  local ws = P and P:FindFirstChild("WaxStations")
+  for _, st in ipairs(ws and ws:GetChildren() or {}) do
+    local nm = st:GetAttribute("HasSquishy") and T.waxName(st)
+    local r = nm and RANK[SI[nm].rarity or ""]
+    if r and not isLimited(nm) then
+      local left = TM and TM.left and TM.left(st) or math.max(0, (tonumber(st:GetAttribute("PourEnd")) or 0) - now)
+      local id = tostring(st:GetAttribute("PourId") or "")
+      out[#out + 1] = { id = id ~= "" and id or ("st" .. tostring(st.Name)), name = nm, rank = r, left = left, best = key(nm) == BEST, derby = T.maybeDerbyWax(nm) }
+    end
+  end
+  return out
+end
+-- lane waxes on my stations (they take a place of the Derby share, not of the best butter)
+function T.qlLive()
+  if T.role ~= "alt" or next(T.ql.ids) == nil or not (T.dw.share and T.dw.on) then return 0 end
+  local P, n = myPlot(), 0
+  local ws = P and P:FindFirstChild("WaxStations")
+  for _, st in ipairs(ws and ws:GetChildren() or {}) do
+    if st:GetAttribute("HasSquishy") then
+      local id = tostring(st:GetAttribute("PourId") or "")
+      if T.ql.ids[id ~= "" and id or ("st" .. tostring(st.Name))] then n = n + 1 end
+    end
+  end
+  return n
+end
+-- places on the stack now: only for lesser quest butters about to land, and until the count is in (60 s)
+function T.qlSlots()
+  local Q, open, low = T.ql, 0, nil
+  if not T.qlOpen() then return 0 end
+  for _, q in ipairs(T.clan.rares or {}) do open = open + q.left low = math.min(low or q.rank, q.rank) end
+  if open == 0 then Q.slotN = nil return 0 end -- (counted: the best ones go back at once)
+  local n = 0
+  for _, w in ipairs(T.qlWaxes()) do if not w.best and w.rank >= low and w.left <= T.QL_SLOT then n = n + 1 end end
+  if n >= (Q.slotN or 0) then Q.slotN, Q.slotAt = n, os.clock() elseif os.clock() - Q.slotAt >= 60 then Q.slotN = n end
+  n = Q.slotN
+  -- (team.lua loaded again while one was landing: the place found open stays open that long too)
+  if os.clock() - Q.at0 < 60 then n = math.max(n, T.qs.stored) end
+  return math.min(n, open)
+end
+-- a rarity's butters that count for rank `r` and are done before the reset, shortest wax first
+function T.qlPick(r, many)
+  local out, left = {}, T.clan.resetsAt - os.time()
+  for k in pairs(ALL) do
+    local nm = FULLNAME[k]
+    local v = SI[nm]
+    if k ~= BEST and not LIMITED[k] and (RANK[v.rarity or ""] or 0) >= r and not v.incomeType and not v.hiddenAfter and (not ROLLABLE or ROLLABLE[nm])
+      and tonumber(v.price) and T.money() >= v.price * 2 then
+      local s = T.qlSecs(nm)
+      if s and s * 0.75 + 600 + 180 * ((many or 1) - 1) <= left then out[#out + 1] = { k = k, name = nm, secs = v.waxDuration, rar = v.rarity } end
+    end
+  end
+  table.sort(out, function(a, b) if a.secs ~= b.secs then return a.secs < b.secs end return a.k < b.k end)
+  return out
+end
+function T.qlSay(id, s) if T.ql.said[id] then return end T.ql.said[id] = true T.qlSave() note("TEAM QUEST LANE: " .. s) end
+-- how many more stations the rare quests need, and which butters may go there
+function T.qlNeed(waxes)
+  local Q, Cn = T.ql, T.clan
+  local rares, new, need, pick = {}, 0, 0, nil
+  for _, q in ipairs(Cn.rares or {}) do rares[#rares + 1] = q end
+  table.sort(rares, function(a, b) return a.rank > b.rank end) -- (one for the rarest quest counts for the others too)
+  for _, q in ipairs(rares) do
+    local have = 0
+    for _, w in ipairs(waxes) do if w.rank >= q.rank and w.left <= Cn.resetsAt - os.time() - 60 then have = have + 1 end end
+    if Q.landing and Q.landing.rank >= q.rank then have = have + 1 end
+    local m, easy = q.left - have - new, false
+    for _, t in ipairs(T.DW_TIERS) do if t.secs <= T.DW_SLOWEST and (RANK[t.rar] or 0) >= q.rank then easy = true end end
+    if m > 0 and not easy then -- (easy: the Derby butters count themselves)
+      local L = T.qlPick(q.rank, m)
+      local per = L[1] and T.qlPer(L[1].name) or 0
+      local F = T.fill
+      if Q.bad >= 2 then
+        T.qlSay("bad", "the last two butters did not count - no more of them until the reset")
+      elseif not L[1] then
+        if #T.qlPick(q.rank, -1000) > 0 then T.qlSay("late:" .. q.id, ("\"%s\" cannot be finished before the reset any more - no station for it, they stay on the Derby"):format(q.text)) end
+      elseif T.full and F and F.plain == 0 and (T.qs.stored or 0) == 0 then
+        T.qlSay("glazed:" .. q.id, ("\"%s\" skipped: every butter on the stack is glazed, none may make room"):format(q.text))
+      elseif Q.spent + (Q.begun[q.id] and per or m * per) > T.qlMax() then
+        Q.skipAt[q.id] = Q.skipAt[q.id] or os.clock() -- (10 min: right after a load the wax pets may not be on yet)
+        if os.clock() - Q.skipAt[q.id] >= 600 then
+          T.qlSay("cost:" .. q.id, ("\"%s\" skipped: about %d Derby points, %d spent today, limit %d"):format(q.text, m * per, Q.spent, T.qlMax()))
+        end
+      else
+        Q.skipAt[q.id] = nil
+        if not Q.begun[q.id] then
+          Q.begun[q.id] = true
+          note(("TEAM QUEST LANE: \"%s\": %d station(s) take a %s butter when one comes by, all others stay on the Derby. Cost about %d Derby points"):format(q.text, m, L[1].rar, m * per))
+          T.qlSave()
+        end
+        need, new = need + m, new + m
+        pick = pick or L
+      end
+    end
+  end
+  return need, pick
+end
+-- after T.derbyWax has set its ticks, and whenever the hand changes
+function T.qlStep(C, held)
+  local Q, Cn = T.ql, T.clan
+  if held == "" then held = nil end
+  if (Cn.resetsAt or 0) > 0 and Cn.known and math.abs(Q.reset - Cn.resetsAt) > 3600 then -- a new day
+    if Q.reset ~= 0 then Q.spent, Q.bad, Q.begun, Q.said, Q.skipAt, Q.check = 0, 0, {}, {}, {}, nil end
+    Q.reset = Cn.resetsAt
+    T.qlSave()
+  end
+  local kept = {}
+  for k in pairs(Q.set) do -- (its own ticks go first: what is still needed comes back below)
+    if held and key(held) == k then kept[k] = true -- (till it left the hand, or T.altTick / mainTick let it go)
+    elseif not (T.dw.want and T.isDerbyWax(k)) and not T.indexMisses(k) then
+      C.Targets[k] = nil
+      if type(C.WaxOk) == "table" then C.WaxOk[k] = nil end
+    end
+  end
+  Q.set, Q.need, Q.keys, Q.all = kept, 0, {}, {}
+  if not T.qlOn() then T.qlGiftTick(C, held) return end
+  local waxes, low = T.qlWaxes(), nil
+  for _, q in ipairs(Cn.rares or {}) do low = math.min(low or q.rank, q.rank) end
+  -- what of mine waxes now: new ones are paid for, gone ones have landed
+  local live, fresh, gone, changed = {}, {}, {}, false
+  for _, w in ipairs(waxes) do
+    live[w.id] = true
+    if not Q.ids[w.id] and low and w.rank >= low and not w.best and not w.derby then fresh[#fresh + 1] = w end
+  end
+  for id in pairs(Q.ids) do if not live[id] then gone[#gone + 1] = id end end
+  for i, w in ipairs(fresh) do
+    Q.ids[w.id], changed = true, true
+    -- (a rejoin gives the stations new numbers: as many as were known are not paid twice)
+    if not (Q.first and i <= #gone) then Q.spent = Q.spent + T.qlPer(w.name) end
+    if Q.landing then Q.landing = nil end
+    Q.since = nil
+  end
+  for _, id in ipairs(gone) do Q.ids[id], changed = nil, true end
+  if #gone > 0 and not Q.first and low then
+    Q.check = Q.check or { at = os.clock(), left = {} }
+    for _, q in ipairs(Cn.rares) do Q.check.left[q.id] = Q.check.left[q.id] or q.left end
+    Cn.at = math.min(Cn.at, os.clock() - 50)
+  end
+  Q.first = false
+  if Q.check and os.clock() - Q.check.at >= 150 and Cn.at > Q.check.at + 20 then -- did it count?
+    local better, same = false, false
+    for id, l in pairs(Q.check.left) do
+      local n = 0
+      for _, q in ipairs(Cn.rares or {}) do if q.id == id then n = q.left end end
+      if n < l then better = true else same = true end
+    end
+    if better then Q.bad = 0 elseif same then Q.bad = Q.bad + 1 note("TEAM QUEST LANE: a quest butter landed but did not count") end
+    Q.check, changed = nil, true
+  end
+  for id in pairs(Q.begun) do
+    local open = false
+    for _, q in ipairs(Cn.rares or {}) do if q.id == id then open = true end end
+    if not open then Q.begun[id], changed = nil, true note(("TEAM QUEST LANE: rare quest done - about %d Derby points today, the stations go back to the Derby"):format(Q.spent)) end
+  end
+  if changed then T.qlSave() end
+  -- (between the hand and the station: it counts as waxing for 5 s, so no second one is bought)
+  if Q.landing and os.clock() - Q.landing.at > 5 then Q.landing = nil end
+  if Q.hand and not held and #fresh == 0 then Q.landing = { rank = Q.hand, at = os.clock() } end
+  Q.hand = nil
+  local need, L = T.qlNeed(waxes)
+  Q.need = need
+  if need > 0 and L then
+    Q.since = Q.since or os.clock()
+    local wide = os.clock() - Q.since >= T.QL_WIDEN -- (15 min without one: the slower rarities too)
+    for _, x in ipairs(L) do
+      Q.all[x.k] = true
+      if wide or x.secs == L[1].secs then Q.keys[x.k] = true end
+    end
+    local hk = held and key(held)
+    if hk and Q.all[hk] then Q.keys[hk], Q.hand = true, RANK[SI[FULLNAME[hk]].rarity] end
+    for k in pairs(Q.keys) do
+      Q.set[k], C.Targets[k] = true, true
+      if type(C.WaxOk) == "table" then C.WaxOk[k] = true end
+    end
+  else Q.since = nil end
+  T.qlGiftTick(C, held)
+end
+function T.qlWants(k) return k ~= nil and T.ql.need > 0 and T.ql.keys[k] == true and T.qlOn() end
+-- (kept in hand / bought off the pad: for the lane or for a gift)
+function T.qlKeep(k) return T.qlWants(k) or (k ~= nil and T.ql.gift ~= nil and T.ql.gift[k] == true) end
+function T.qlClear(C)
+  local h = LP:GetAttribute("SquishyEquipped")
+  for k in pairs(T.ql.set) do if not (h and h ~= "" and key(h) == k) then C.Targets[k] = nil if type(C.WaxOk) == "table" then C.WaxOk[k] = nil end end end
+  T.ql.set, T.ql.keys, T.ql.all, T.ql.need, T.ql.gift = {}, {}, {}, 0, nil
+end
+-- for the others: butters I would wax for my quest now, my free stations, room for a Derby butter
+function T.qlStatus()
+  local Q, D, w = T.ql, T.dw, {}
+  local held = LP:GetAttribute("SquishyEquipped")
+  local real = select(2, freeStations())
+  if T.qlOn() and Q.need > 0 and not (Q.hand and Q.need <= 1) then for k in pairs(Q.all) do w[#w + 1] = k end table.sort(w) end
+  local room = (T.role == "alt" and D.on and T.qlOpen()) and math.max(0, math.min(real, D.n - T.derbyWaxLive() - T.qlLive())) or 0
+  return "qwant=" .. table.concat(w, ","), "rfree=" .. real, "dwroom=" .. room
+end
+function T.qlHas(s, k) return ("," .. tostring(s.qwant or "") .. ","):find("," .. k .. ",", 1, true) ~= nil end
+-- the main never leaves a glaze: nothing of its own may land in the next 15 s
+function T.qlCalm()
+  local TM = G.SAB and G.SAB.TM
+  if T.role ~= "main" then return true end
+  if TM and TM.glazeSoon and TM.glazeSoon() then return false end
+  for _, w in ipairs(TM and TM.waxes and TM.waxes() or {}) do if (tonumber(w.ends) or 1e18) - workspace:GetServerTimeNow() < 15 then return false end end
+  return true
+end
+-- which give quests of mine this butter would do
+function T.qlGiveFor(k)
+  local L, Cn = T.clan.left, T.clan
+  local r = FULLNAME[k] and RANK[SI[FULLNAME[k]].rarity or ""] or 0
+  local rare = (L.giveRare or 0) > 0 and Cn.giveRar ~= nil and r >= RANK[Cn.giveRar]
+  return rare, (L.give or 0) > 0, (L.giveTo or 0) > 0
+end
+-- (nobody needs it for a quest, or nobody could take it for 30 min: "give a rare one" goes to an alt that sells it)
+function T.qlAnyone()
+  local Q, asked = T.ql, false
+  for _, s in ipairs(T.peers()) do if s.fresh and s.player and tostring(s.qwant or "") ~= "" then asked = true end end
+  if not asked then Q.askedAt = nil return true end
+  Q.askedAt = Q.askedAt or os.clock()
+  return os.clock() - Q.askedAt > 1800
+end
+function T.qlGiftTo(held)
+  if held == nil or held == "" or isLimited(held) or key(held) == BEST or not T.qlOpen() then return nil end
+  if T.tr.active or T.campFirst or os.clock() < (T.feed.globalWait or 0) or os.time() < T.ql.trip + T.QL_TRIP then return nil end
+  local k = key(held)
+  local rare, plain, to3 = T.qlGiveFor(k)
+  if not (rare or plain or to3) or not T.qlCalm() then return nil end
+  local mineToo, short, any = T.qlWants(k) or T.ql.all[k] == true, T.isDerbyWax(k), rare and T.qlAnyone()
+  local best, bv
+  for _, s in ipairs(T.peers()) do
+    local new = T.g.given[s.name] ~= T.clan.resetsAt
+    if s.fresh and s.player and s.role == "alt" and s.name ~= T.me and (s.holding == nil or s.holding == "") and tostring(s.trading) ~= "true"
+      and os.clock() >= (T.feed.wait[s.name] or 0) and (new or rare or plain) then
+      local v
+      if T.qlHas(s, k) then v = 100 -- its quest needs it (every station busy: it holds it and rolls on)
+      elseif short and (plain or to3) and (tonumber(s.dwroom) or 0) >= 1 then v = 50
+      elseif any and not mineToo then v = 10 end
+      if v then v = v + ((to3 and new) and 20 or 0) + math.min(5, tonumber(s.rfree) or 0) end
+      if v and (not bv or v > bv) then best, bv = s, v end
+    end
+  end
+  return best, bv and bv >= 100
+end
+-- a "give a <rarity> butter" quest: which butters are worth picking up for it now (none while a trip has to wait)
+function T.qlGiftTick(C, held)
+  local Q = T.ql
+  Q.gift = nil
+  local L, hk = T.clan.left, held and key(held) or nil
+  if hk ~= Q.giftHk then Q.giftHk, Q.giftAt = hk, os.clock() end
+  if not T.qlOpen() or (L.giveRare or 0) <= 0 or not T.clan.giveRar or not (T.dw.share and T.dw.on) or T.tr.active or T.campFirst
+    or os.time() < Q.trip + T.QL_TRIP or os.clock() < (T.feed.globalWait or 0) then return end
+  local min, got, some, any = RANK[T.clan.giveRar], {}, false, T.qlAnyone()
+  for _, s in ipairs(T.peers()) do
+    if s.fresh and s.player and s.role == "alt" and tostring(s.trading) ~= "true" and os.clock() >= (T.feed.wait[s.name] or 0) then
+      some = true
+      for k in tostring(s.qwant or ""):gmatch("[^,]+") do got[k] = true end
+    end
+  end
+  local out, n = {}, 0
+  for k in pairs(ALL) do
+    local v = SI[FULLNAME[k]]
+    if k ~= BEST and not LIMITED[k] and (RANK[v.rarity or ""] or 0) >= min and (got[k] or (any and some)) and tonumber(v.price) and T.money() >= v.price * 2
+      -- (one that could not be handed over in 20 s is let go: no hand is blocked for a quest)
+      and not (k == hk and os.clock() - Q.giftAt > T.QL_HOLD) then out[k] = true n = n + 1 end
+  end
+  if n == 0 then return end
+  Q.gift = out
+  for k in pairs(out) do if C.Targets[k] ~= true then C.Targets[k] = true Q.set[k] = true end end
+end
+-- the trip itself (alts: through guildTick; the main: when the butter comes into its hand)
+function T.qlGiveNow(s)
+  local held = LP:GetAttribute("SquishyEquipped")
+  local two
+  if not s then s, two = T.qlGiftTo(held) end
+  if not s then return false end
+  if T.role == "main" and not T.giveClaim(s.name, true) then T.feed.wait[s.name] = os.clock() + 12 return false end
+  local t0, was = os.clock(), T.ql.trip
+  T.ql.trip = os.time() -- (at once: the empty hand looks for the next butter already)
+  local ok = give(s)
+  if not ok and os.clock() - t0 <= 1 then T.ql.trip = was end -- (somebody else was first: no trip made)
+  T.qlSave()
+  if ok then
+    T.g.gives = T.g.gives + 1
+    note(("TEAM QUEST LANE: gave %s to %s for my give quest%s"):format(tostring(held), s.name, two and " - it counts for its rare quest too" or ""))
+  end
+  return ok == true
+end
 local function cascadeTick()
   -- (best only: no junk is handed around for cash)
   if T.role ~= "alt" or not T.up.max or T.bestOnly then return false end
@@ -5061,6 +5438,15 @@ local function guildTo(held)
   local Cn = T.clan
   local good = isGood(held)
   local best
+  -- (v125q: a best butter goes to the main while a station of it is empty; that gift counts as well)
+  if good and key(held) == BEST and T.dw.share and T.dw.on and G.SAB_TEAM_QUESTLANE ~= false then
+    for _, s in ipairs(T.peers()) do
+      if s.fresh and s.player and s.role == "main" and (tonumber(s.free) or 0) > 0 then
+        local ok = (s.holding == nil or s.holding == "") and tostring(s.trading) ~= "true" and os.clock() >= (T.feed.wait[s.name] or 0) and T.g.given[s.name] ~= Cn.resetsAt
+        return ok and s or nil
+      end
+    end
+  end
   for _, s in ipairs(T.peers()) do
     if s.fresh and s.player and (s.holding == nil or s.holding == "") and tostring(s.trading) ~= "true"
       and os.clock() >= (T.feed.wait[s.name] or 0) and T.g.given[s.name] ~= Cn.resetsAt then
@@ -5090,6 +5476,7 @@ local function guildTick(now)
   if held and held ~= "" then
     T.g.idleSince = nil
     if isLimited(held) or giveLeft <= 0 then return false end
+    if T.qlGiftTo(held) then T.g.at = os.clock() + 3 return T.qlGiveNow() end -- (v125q)
     -- best only: only the best butter is passed on (to the next account in the user's order)
     if T.bestOnly and not isGood(held) then return false end
     -- a butter this account keeps for its battle pass quests (waxing) stays, unless bought for this
@@ -5167,6 +5554,7 @@ T.guildTick = guildTick
 function T.guildPass(held)
   local Cn = T.clan
   if T.role ~= "alt" or T.tr.active or not Cn.inClan or isLimited(held) then return false end
+  if T.qlGiftTo(held) then return true end -- (v125q)
   if T.bestOnly and not isGood(held) then return false end
   if T.pass.live and T.pass.need and not isGood(held) and held ~= T.g.mine then return false end
   local plain = (Cn.left.give or 0) + (Cn.left.giveTo or 0)
@@ -7818,6 +8206,7 @@ function T.offTick()
       T.dm.on = false
       if T.role == "main" and BEST then SAB.CFG.Targets[BEST] = true if type(SAB.CFG.WaxOk) == "table" then SAB.CFG.WaxOk[BEST] = true end end
     end
+    T.qlClear(SAB.CFG)
     if T.dw.on then -- (altTick does not run from here on: the stations given back now)
       T.dw.n, T.dw.on, T.dw.want, T.dw.why, T.dw.msg, T.dw.share = 0, false, false, "paused", "off - paused", nil
       local Cf = SAB.CFG
@@ -8039,6 +8428,9 @@ task.spawn(function()
       local okG, didG = true, false
       if T.campFirst then didG = true end -- (v59: passing, guild quests and own rolls wait for the campfire)
       if ok and T.role == "main" and not T.tr.active and not T.campFirst then
+        T.stepName = "T.qlGiveNow(main)"
+        local okQG, errQG = pcall(T.qlGiveNow) -- (v125q: a quest gift still in hand)
+        if not okQG then note("TEAM QUEST LANE error: " .. tostring(errQG)) end
         T.stepName = "T.heldUnstick(main)"
         local okHM, errHM = pcall(T.heldUnstick)
         if not okHM then note("TEAM HELD error: " .. tostring(errHM)) end

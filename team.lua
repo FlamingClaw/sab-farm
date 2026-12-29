@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 125 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 126 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1672,6 +1672,7 @@ function T.topsGuard()
   note(("TEAM LITE: %d full toppings taken off (the game had drawn them again)"):format(n))
 end
 function T.crateGate()
+  if not (T.alive and G.SAB_TEAM == T) then return end
   local SAB = G.SAB
   local CR = SAB and SAB.CR
   if not (CR and type(CR.wanted) == "function") or CR._teamOrig then return end
@@ -1918,7 +1919,7 @@ local function give(s)
   local h = LP:GetAttribute("SquishyEquipped")
   if h == nil or h == "" then return false end
   T.giving = os.clock()
-  if not T.giveClaim(s.name) then T.giving = nil T.feed.wait[s.name] = os.clock() + 12 return false end
+  if not T.giveClaim(s.name) then T.giving = nil T.feed.wait[s.name] = os.clock() + 5 return false end
   local ok, res = pcall(give0, s)
   T.giving = nil
   if not ok then if G.SAB and G.SAB.S then G.SAB.S.running = true end error(res, 0) end
@@ -2114,7 +2115,7 @@ function T.heldUnstick()
 end
 -- a target on the pad, every station here busy, hands empty: bought and given away / held
 function T.padFlow()
-  if T.tr.active or T.campFirst or G.SAB_TEAM_HOLDROLL == false then return false end
+  if T.tr.active or T.feed.limPause or T.campFirst or G.SAB_TEAM_HOLDROLL == false then return false end
   if T.freeFor(padName()) > 0 or os.clock() < (T.hu.buyAt or 0) then return false end
   local held = LP:GetAttribute("SquishyEquipped")
   if held and held ~= "" then return false end
@@ -2162,7 +2163,11 @@ function T.holdPullStep()
   local SAB = G.SAB
   if not (SAB and SAB.S and SAB.S.running) or SAB.S.busy then return false end
   if os.clock() < T.dp.nextAt then return false end
-  T.derbyPull(true)
+  local S = SAB.S
+  S.busy, S.busyText = true, "pulling the lever"
+  local ok, err = pcall(T.derbyPull, true)
+  S.busy, S.busyText = false, ""
+  if not ok then error(err, 0) end
   T.hu.pulls = T.hu.pulls + 1
   return true
 end
@@ -3328,6 +3333,8 @@ local function runTrade(plan)
     return ok
   end
   if SAB and SAB.S then SAB.S.running = false paused = true T.tr.paused = true end
+  local tb = os.clock()
+  while SAB and SAB.S and SAB.S.busy and os.clock() - tb < 8 do task.wait(0.1) end
   T.tr.stage = "walking up"
   if seated() then standUp(true) end
   local th = nearTo(s.player)
@@ -3795,7 +3802,7 @@ T.conns[#T.conns + 1] = LP:GetAttributeChangedSignal("SquishyEquipped"):Connect(
     task.spawn(function()
       task.wait(0.3)
       local ok, did = pcall(T.guildTick, true)
-      if not (ok and did) and SAB then SAB.S.running = true end
+      if SAB and not (T.giving or T.lim.busy or T.tr.active) then SAB.S.running = true end
     end)
   end
 end)
@@ -4805,12 +4812,14 @@ T.unstick = { at = 0, pad = nil, padSince = nil, pausedSince = nil, pulls = 0 }
 -- never: it waits for its own handling.
 function T.arUnstick()
   local arOn = LP:GetAttribute("AutoRollOn") == true
-  if (not arOn and not T.derbyPullOn()) or T.tr.active then T.unstick.padSince, T.unstick.pausedSince = nil, nil return false end
+  if (not arOn and not T.derbyPullOn()) or T.tr.active or T.feed.limPause then T.unstick.padSince, T.unstick.pausedSince = nil, nil return false end
   if T.cratePrize and T.cratePrize() then return false end -- (v61: a crate's prize waits - T.crateCollect, the lever does nothing)
   local SAB = G.SAB
   local U = T.unstick
   local pn = padName()
-  if pn ~= U.pad then U.pad, U.padSince = pn, os.clock() end
+  local m = myPlot() and myPlot():FindFirstChild("RolledSquishy")
+  local it = m and m:GetChildren()[1]
+  if pn ~= U.pad or it ~= U.it then U.pad, U.it, U.padSince = pn, it, os.clock() end
   if arOn and LP:GetAttribute("AutoRollPaused") then U.pausedSince = U.pausedSince or os.clock() else U.pausedSince = nil end
   if pn and isLimited(pn) then return false end
   local wanted = pn and ((SAB.IX.want and SAB.IX.want(key(pn))) or SAB.CFG.Targets[key(pn)])
@@ -4829,6 +4838,7 @@ function T.arUnstick()
   local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
   if hrp then hrp.CFrame = w.CFrame * CFrame.new(0, 0, -4) end
   task.wait(0.4)
+  if padName() ~= pn then SAB.S.running = true return false end
   pcall(fireproximityprompt, lp)
   task.wait(1)
   SAB.S.running = true
@@ -4858,7 +4868,7 @@ end
 T.cratePrize = cratePrize
 function T.crateCollect()
   local pr, spot = cratePrize()
-  if not pr or T.tr.active then T.cc.since = nil return false end
+  if not pr or T.tr.active or T.feed.limPause then T.cc.since = nil return false end
   T.cc.since = T.cc.since or os.clock()
   local held = LP:GetAttribute("SquishyEquipped")
   if (held and held ~= "") or os.clock() < T.cc.at then return false end
@@ -6406,7 +6416,12 @@ function T.answerCall(c)
     if not (T.alive and G.SAB_TEAM == T) then return end
     local r = RS.Remotes:FindFirstChild("ClanRequest")
     if not r then return end
-    local ok, v = pcall(function() return r:InvokeServer("callHelpAll", c.u) end)
+    local ok, v
+    for _ = 1, 4 do
+      ok, v = pcall(function() return r:InvokeServer("callHelpAll", c.u) end)
+      if not (ok and type(v) == "table" and tostring(v.reason or v.text or ""):lower():find("moment", 1, true)) then break end
+      task.wait(1.7)
+    end
     local who = tostring(c.n or c.un or c.u)
     if ok and type(v) == "table" and v.ok then
       T.calls.helpedAll = T.calls.helpedAll + 1
@@ -6870,7 +6885,7 @@ function T.showerStep()
   local SAB = G.SAB
   if not (SAB and SAB.SH and SAB.CFG) or G.SAB_TEAM_SHOWER == false then return false end
   if SAB.CFG.Shower ~= true then SAB.CFG.Shower = true note("TEAM: admin shower grabbing on") end
-  if next(SAB.SH.drops) == nil or T.tr.active then return false end
+  if next(SAB.SH.drops) == nil or T.tr.active or T.feed.limPause then return false end
   local h = LP:GetAttribute("SquishyEquipped")
   if h ~= nil and h ~= "" then return false end
   local ok, p = pcall(SAB.SH.pick)
@@ -7361,13 +7376,15 @@ function T.closeMe(why, keep)
   end
   task.wait(1)
   pcall(writefile, T.CLOSER .. "/close_" .. pid .. ".txt", ("pid=%d\nacct=%s\nt=%d\nwhy=%s\n"):format(pid, T.me, os.time(), (tostring(why):gsub("[\r\n]", " "))))
+  local off = false
   for _ = 1, 20 do
     task.wait(1)
-    if keep and keep() then break end -- (a voluntary close: something came into the hands meanwhile)
+    if keep and keep() then off = true break end -- (a voluntary close: something came into the hands meanwhile)
   end
   -- (still here: the helper did not do it. The request is taken back, so that it cannot hit later)
   pcall(function() delfile(T.CLOSER .. "/close_" .. pid .. ".txt") end)
   r.closed, r.back = nil, nil
+  if off then table.remove(r.hist) end
   rcWrite(r)
   T.rc.stuck = os.clock() - ((T.rc.cutAt or (keep and keep())) and 1500 or 0) -- (cut off, or busy after all: again in 5 min)
   T.rc.msg = "this window could not be closed"

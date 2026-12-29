@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 123 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 124 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -4465,13 +4465,17 @@ function T.derbyHooks()
       -- so luck counts less while the share runs: a Polar Bear takes the Kitsune's place, not an income pet's.)
       if role == "farm" and T.role == "main" and not FU.dreaming and T.dw.share == true and T.dw.on == true then
         local cap, soc = T.capOf(FU, list)
-        local v = oS(role, list, ...) + T.shortBonus(cap, soc)
+        local v = oS(role, list, ...) + T.shortBonus(cap, soc) - 5 * T.tooFast(cap)
         if T.snailOn() then v = v + T.snailBonus(cap, soc) end
         if G.SAB_TEAM_MAINLUCK ~= true and not T.findsShort() then
           local L = cap("luck") + (soc.socialLuck or 0)
           v = v - 0.7 * math.log(1 + L) + 0.25 * math.log(7 + L)
         end
         return v
+      end
+      -- (v124: the pets of the moment a wax is placed decide too whether it can be helped)
+      if role == "wax" and T.role == "main" and not FU.dreaming and T.dw.share == true and T.dw.on == true then
+        return oS(role, list, ...) - 1000 * T.tooFast((T.capOf(FU, list)))
       end
       -- (Dec 25: an account that shares a pet keeps it on in its glaze team too - worn ~27 s at every finish)
       if role == "glaze" and not FU.dreaming then return oS(role, list, ...) + T.socialBonus(list) end

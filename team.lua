@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 128 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 129 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -7663,7 +7663,10 @@ function T.cutKind(txt, miss)
     end
     if code and code >= 256 and code < 300 then return "cut", "disconnected (" .. code .. ")" end
     if low:find("disconnect", 1, true) or low:find("lost connection", 1, true) then return "cut", "disconnected" end
-    if code then return nil end -- (a failed teleport and the like: the game goes on behind the box)
+-- (a failed teleport and the like: the game goes on behind the box - unless the server is silent too. v129, Dec 29
+    -- 09:49: the server restarted, the game moved five accounts over and Trashgame6o9o's teleport failed (769): it stood
+    -- in the dead server for an hour because this line returned before the silence was looked at.)
+    if code and (tonumber(miss) or 0) < 3 then return nil end
   end
   if (tonumber(miss) or 0) >= 3 then return "cut", "the server stopped answering" end
   return nil

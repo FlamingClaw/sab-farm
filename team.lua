@@ -875,7 +875,10 @@ function T.shareBest(held)
   if to and (tonumber(to.free) or 0) <= 0 then to = nil end
   -- (v114: it is not bought for the others any more: they find more than their stations take, and one that comes too
   -- late would block a station here for hours. One in hand still goes to them.)
-  if to and not mine and T.shareAll() then to = nil end
+  -- (v123, Dec 29: 3-4 of the main's glaze stations stood empty while full alts rolled past Fire Noodles: with two or
+  -- more free there it is bought and carried over; the main never stops glazing. Off: SAB_TEAM_FEEDMAIN = false)
+  local feed = to and to.role == "main" and T.role == "alt" and (tonumber(to.free) or 0) >= 2 and G.SAB_TEAM_FEEDMAIN ~= false
+  if to and not mine and T.shareAll() and not feed then to = nil end
   if not mine or to then T.ds.stuck = nil return mine or to ~= nil, false end
   -- (in hand and nobody has room: 8 s, then it takes a station here; the next best one's that frees goes to the share)
   T.ds.stuck = T.ds.stuck or os.clock()
@@ -4633,6 +4636,17 @@ end
 -- 1 h+ dry 35% faster, running ones too: measured Dec 26, 944 s left -> 699 s at once) goes in place of an Eagle.
 -- Only with 3 or more such waxes on the stations here; helped Legendaries (1875 s) get nothing from it.
 -- Off: getgenv().SAB_TEAM_SNAIL = false.
+-- (v123, measured Dec 28-29: a wax's time follows the pets worn NOW, also "at least 10 min left to be helped". The main
+-- has both fast-wax passes: with a Polar Bear on top of a shared Elephant its Legendaries take 519 s, nobody can help
+-- them, and it moved to Mythics that take twice as long for the same 43 points; without the Bear 655 s.) A team that
+-- pushes the first Derby tier under the limit loses to any other. Off: SAB_TEAM_TOOFAST = false.
+function T.tooFast(cap)
+  if G.SAB_TEAM_TOOFAST == false or not (T.dw.share and T.dw.on) then return 0 end
+  local mult = 1
+  pcall(function() mult = tonumber(require(RS.Modules.GamepassPerks).getWaxPassMult(LP)) or 1 end)
+  local secs = (T.DW_TIERS[1].secs or 1875) * mult / (1 + cap("waxSpeed")) / 1.35 / (1 + (tonumber(LP:GetAttribute("GuildUpWax")) or 0))
+  return secs < 612 and 1 or 0
+end
 T.LONGMIN, T.lm = 3, { at = -1e9, n = 0 }
 function T.longWaxes()
   if os.clock() - T.lm.at < 20 then return T.lm.n end
@@ -4687,7 +4701,7 @@ function T.derbyScore(FU, list)
   local snail = 0
   if T.snailOn() then w, snail = 0.05, T.snailBonus(cap, soc) end
   local rolls = (base + cap("luck") + (s.luckyPull or 0) + (soc.socialLuck or 0)) * (1 + cap("newFind"))
-  return math.log(1 + cap("rollSpeed")) + 0.5 * math.log(money) + w * math.log(rolls) + snail + T.shortBonus(cap, soc) + T.socialBonus(list)
+  return math.log(1 + cap("rollSpeed")) + 0.5 * math.log(money) + w * math.log(rolls) + snail + T.shortBonus(cap, soc) + T.socialBonus(list) - T.tooFast(cap)
 end
 T.ar = { at = 0, stopAt = 0, pausedSince = nil }
 local function freeAutoRoll()

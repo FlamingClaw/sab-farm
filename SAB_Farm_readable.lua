@@ -1,9 +1,9 @@
--- CHURN v45 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
+-- CHURN v46 | butter farm for Stack A Butter Squishy | Delta (phone) and Real (PC, several accounts)
 -- It buys ONLY the butters ticked in the BUTTERS tab (or what Auto Index / Best butter want), and it
 -- checks what is actually in your hands before waxing anything, so a butter someone gifts you is never
 -- placed. It never spends Robux: every Robux prompt is dropped while it runs. Limited butters are waxed
 -- only on CFG.MainAccount. With team.lua (loaded by altboot.lua) several accounts work as one team.
-local VERSION = "v45"
+local VERSION = "v46"
 local Players = game:GetService("Players")
 local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local function toast(msg)
@@ -1039,15 +1039,19 @@ local function waitFor(cond, timeout)
 end
 -- done(): effect observed. guard(): still safe to try the second method. skip2: do not try it at all.
 -- Remembers which method works so later calls start with it.
-local function activate(p, done, guard, skip2)
-    local order = S.zapFirst and { "zap", "hold" } or { "hold", "zap" }
+-- (v46, Dec 29: one memory for all buttons made every buy start with the way that works on a station and the other
+-- way round: 1.2 s lost each time. Now each kind of button has its own.)
+local function activate(p, done, guard, skip2, kind)
+    S.zap = S.zap or {}
+    kind = kind or "any"
+    local order = S.zap[kind] and { "zap", "hold" } or { "hold", "zap" }
     for i, m in ipairs(order) do
         if i == 2 and (skip2 or not (p.Parent and p.Enabled and (not guard or guard()))) then break end
         local fired
         if m == "hold" then fired = holdFire(p)
         else fired = type(fireproximityprompt) == "function" and p.Parent ~= nil and p.Enabled and pcall(fireproximityprompt, p) end
         if fired and waitFor(done, 1.2) then
-            S.zapFirst = (m == "zap")
+            S.zap[kind] = (m == "zap")
             return true, m
         end
     end
@@ -1089,7 +1093,7 @@ local function doBuy(forced)
     end
     local ok, how = activate(bp, function()
         return carriedName() ~= nil or ((not bp.Enabled) and (forced or EV.seq == seq0))
-    end, safe, cashShort() ~= nil)
+    end, safe, cashShort() ~= nil, "buy")
     if ok then
         waitFor(function() return carriedName() ~= nil end, 0.8)
         local got = carriedName()
@@ -1134,12 +1138,15 @@ local function doPlace()
         if not pp then note("place: no free station") break end
         local part = partOf(pp)
         if part then
+            local c0 = char()
+            local far = c0 and (c0.HumanoidRootPart.Position - part.Position).Magnitude > 12
             standNear(part, pp)
+            if far then nap(0.4) end -- (as at the pad: the server still has us at the old place and ignores the first press)
             local still = carriedName()
             if not still then S.holding = false note("place: hands emptied on the way") return false end
             if not isTarget(still) then note("place: what I carry changed, not waxing it") return false end
             if pp.Enabled then
-                local ok, how = activate(pp, function() return not pp.Enabled end, function() return pp.Enabled end)
+                local ok, how = activate(pp, function() return not pp.Enabled end, function() return pp.Enabled end, false, "place")
                 if ok then
                     S.holding, S.placed, S.placeFails = false, S.placed + 1, 0
                     S.carryBlind, S.attrStale = now() + 2.5, 0

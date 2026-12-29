@@ -15,7 +15,7 @@ local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
 local MAIN = "o_oFlame3"
 local DIR = "SAB/team"
-local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 122 }
+local T = { alive = true, me = LP.Name, role = LP.Name == MAIN and "main" or "alt", gifts = 0, log = {}, version = 123 }
 G.SAB_TEAM = T
 function T.stop() T.alive = false end
 T.conns = {}
@@ -1289,7 +1289,7 @@ function T.derbyWaxHooks()
     if T.dw.seen == 0 then return L end
     local out = {}
     for _, w in ipairs(L) do
-      if T.isDerbyWax(w.name) and T.dw.ids[tostring(w.id or "")] then
+      if T.isDerbyWax(w.name) and T.dw.ids[tostring(w.id or "")] or (T.dw.share and T.dw.on and T.maybeDerbyWax(w.name)) then
         if TM.running then TM.running[w.id or "?"] = nil end -- (else its end would call for them)
       else out[#out + 1] = w end
     end
@@ -4532,6 +4532,24 @@ function T.shareTick()
     -- head starts 50% instead of 67.5%.) Off: getgenv().SAB_TEAM_HSGIFT = true.
     if kind and v and v > 0 and (kind ~= "socialHeadStart" or G.SAB_TEAM_HSGIFT == true) then Q.seen[kind] = { v = v, at = os.clock() } end
   end
+  -- (the game lists no gift while one's own is as good: the main never saw the givers' Elephant and kept its own)
+  for _, L in ipairs({ T.SOCIAL, T.SOCIALFULL }) do
+    for name, pet in pairs(L) do
+      local k = ({ Elephant = "socialWax", Swan = "socialIncome", Goldfish = "socialLuck" })[pet]
+      local p = k and name ~= T.me and T.socialWant() ~= pet and not (Q.seen[k] and Q.seen[k].at == os.clock()) and Players:FindFirstChild(name)
+      local ok, d = pcall(function() return HS:JSONDecode(p:GetAttribute("PetsData")) end)
+      if p and ok and type(d) == "table" then
+        local on = {}
+        for _, id in ipairs(d.equipped or {}) do on[tostring(id)] = true end
+        for _, x in ipairs(d.pets or {}) do
+          if x.name == pet and on[tostring(x.id)] and G.SAB and G.SAB.FU then
+            local _, v = G.SAB.FU.value(pet, x.variant or "")
+            if v then Q.seen[k] = { v = v, at = os.clock() } end
+          end
+        end
+      end
+    end
+  end
   local cur, sig = {}, {}
   if G.SAB_TEAM_GIFTS ~= false then
     for k, x in pairs(Q.seen) do if os.clock() - x.at < T.SHAREKEEP then cur[k] = x.v sig[#sig + 1] = k .. "=" .. x.v end end
@@ -4607,7 +4625,7 @@ function T.socialBonus(list)
   if not want then return 0 end
   local b = 0
   for _, p in ipairs(list or {}) do
-    if type(p) == "table" and p.name == want then b = math.max(b, p.variant == "Huge" and 0.2 or p.variant == "Big" and 0.12 or 0.06) end
+    if type(p) == "table" and p.name == want then b = math.max(b, p.variant == "Huge" and 0.3 or p.variant == "Big" and 0.12 or 0.06) end
   end
   return b
 end
